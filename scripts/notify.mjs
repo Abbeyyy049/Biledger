@@ -47,7 +47,8 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const { getFirestore, FieldPath, FieldValue } = await import('firebase-admin/firestore');
   const { getMessaging } = await import('firebase-admin/messaging');
   const raw = process.env.FIREBASE_SERVICE_ACCOUNT;
-  if (!raw && !process.env.FIRESTORE_EMULATOR_HOST) { console.error('FIREBASE_SERVICE_ACCOUNT is not set (add it under Settings → Secrets and variables → Actions).'); process.exit(1); }
+  // not set up yet: skip quietly instead of failing (and emailing) every hour
+  if (!raw && !process.env.FIRESTORE_EMULATOR_HOST) { console.log('::warning::FIREBASE_SERVICE_ACCOUNT is not set yet (Settings → Secrets and variables → Actions), so no reminders were sent.'); process.exit(0); }
   initializeApp(raw ? { credential: cert(JSON.parse(raw)) } : { projectId: 'biledger' });
   const messaging = getMessaging();
   const send = async (tokens, m) => {
