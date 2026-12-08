@@ -430,3 +430,74 @@ details.adv[open] summary::after{transform:rotate(90deg)}
 .dots{display:flex;justify-content:center;gap:6px}
 .dots i{width:7px;height:7px;border-radius:50%;background:var(--line)}
 .dots i.on{background:var(--accent);width:20px;border-radius:4px}
+
+/* ===================== iOS-style look (v22) =====================
+   Soft grouped-gray background, borderless white cards with a wide soft shadow, large titles,
+   big system-font numbers, pill buttons, round icon badges, a caramel accent, muted category colours. */
+:root{
+  --bg:#f2f2f7; --surface:#ffffff; --surface2:#ececf1; --ink:#111114; --muted:#86868b; --faint:#aeaeb2; --line:#e6e6eb;
+  --accent:#a67b55; --accent-ink:#ffffff; --accent-soft:#f3ebe3; --link:#0a7aff;
+  --neg:#c4574d; --neg-soft:#f8e6e3; --warn:#a8741f; --warn-soft:#f6eedd; --pos:#5f8f72;
+  --shadow:0 8px 28px rgba(17,17,20,.055),0 1px 3px rgba(17,17,20,.035);
+  --num:-apple-system,BlinkMacSystemFont,"SF Pro Display","Helvetica Neue","PingFang TC","Microsoft JhengHei","Noto Sans TC",sans-serif;
+  --r:22px;
+  --k-income:#6f9a7a;--k-life:#c98a52;--k-home:#6b85a3;--k-util:#c2a052;--k-car:#5f9a8f;--k-ins:#8a7fb8;--k-fee:#9a7f69;--k-buy:#c27a8f;--k-misc:#8d948f;--k-x:#86a06a;
+  --k-red:#c46a5f;--k-rose:#b8789a;--k-sky:#6a9cc0;--k-indigo:#7c84b8;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#000000; --surface:#1c1c1e; --surface2:#2c2c2e; --ink:#f2f2f7; --muted:#8e8e93; --faint:#636366; --line:#38383a;
+  --accent:#c99d74; --accent-ink:#1a120b; --accent-soft:#3a2d21; --link:#0a84ff;
+  --neg:#e8776c; --neg-soft:#3b211e; --warn:#e0b25c; --warn-soft:#352a14; --pos:#7fb594; --shadow:none;
+  --k-income:#86b893;--k-life:#e0a273;--k-home:#8ea7c4;--k-util:#d9bb72;--k-car:#7fb8ad;--k-ins:#a79ed6;--k-fee:#b89c85;--k-buy:#dc97aa;--k-misc:#a5aca7;--k-x:#a3bd86;
+  --k-red:#e08a7f;--k-rose:#d498b7;--k-sky:#8cbbdc;--k-indigo:#9ba2d6}}
+:root[data-theme="dark"]{
+  --bg:#000000; --surface:#1c1c1e; --surface2:#2c2c2e; --ink:#f2f2f7; --muted:#8e8e93; --faint:#636366; --line:#38383a;
+  --accent:#c99d74; --accent-ink:#1a120b; --accent-soft:#3a2d21; --link:#0a84ff;
+  --neg:#e8776c; --neg-soft:#3b211e; --warn:#e0b25c; --warn-soft:#352a14; --pos:#7fb594; --shadow:none;
+  --k-income:#86b893;--k-life:#e0a273;--k-home:#8ea7c4;--k-util:#d9bb72;--k-car:#7fb8ad;--k-ins:#a79ed6;--k-fee:#b89c85;--k-buy:#dc97aa;--k-misc:#a5aca7;--k-x:#a3bd86;
+  --k-red:#e08a7f;--k-rose:#d498b7;--k-sky:#8cbbdc;--k-indigo:#9ba2d6}
+
+/* cards: no border, soft depth */
+.card,.asset,.fgroup{border:0;border-radius:var(--r)}
+.fgroup{border-radius:18px;box-shadow:var(--shadow)}
+.stile{border:0;background:var(--surface);box-shadow:var(--shadow);border-radius:14px}
+.banner{border:0;box-shadow:var(--shadow);border-radius:18px}
+.item{border-top-color:var(--line)}
+/* large titles */
+.top{padding:22px 0 12px}
+.top h1{font-size:30px;font-weight:800;letter-spacing:-.01em;line-height:1.15}
+.h2{font-size:18px;font-weight:700}
+.label{letter-spacing:0;font-weight:500;font-size:12.5px}
+.gh{font-weight:600}
+/* numbers: big and bold */
+.jar .bal{font-size:38px;font-weight:800;letter-spacing:-.01em}
+.tile .v,.asset .v{font-weight:800;letter-spacing:-.01em}
+/* pill buttons and controls */
+.btn,.btn.sm{border-radius:99px}
+.btn.sm{padding:7px 13px}
+.btn.ghost{background:var(--surface2);border:0}
+.btn.primary{box-shadow:0 4px 12px color-mix(in srgb,var(--accent) 28%,transparent)}
+.seg{border-radius:99px;padding:3px}
+.seg button{border-radius:99px;padding:6px 14px}
+.seg button[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink);box-shadow:0 3px 10px color-mix(in srgb,var(--accent) 30%,transparent)}
+.chip,.sel,.fsel.sel{border-color:transparent;background:var(--surface2)}
+.chip[aria-pressed="true"]{background:var(--surface);border-color:currentColor}
+.sel.on,.fsel.sel.on{background:var(--accent-soft);color:var(--accent);border-color:transparent}
+.search{border-color:transparent;background:var(--surface2);border-radius:14px}
+.pill{background:var(--surface2)}
+.bar{height:10px}
+/* round icon badges */
+.cic{border-radius:50%;background:color-mix(in srgb,var(--k) 16%,var(--surface))}
+.cic.s,.chip .cic.s,.fsel.sel .cic.s{border-radius:50%}
+.dot{border-radius:50%}
+.dot.big{border-radius:50%}
+/* tab bar: blue for the current page, a round raised + */
+.tabbar{border-top:0;box-shadow:0 -1px 0 var(--line)}
+.tab[aria-current="page"]{color:var(--link)}
+.tab.add span.plus,.tab.add span.plus{width:56px;height:56px;border-radius:50%;margin-top:-22px;box-shadow:0 8px 22px color-mix(in srgb,var(--accent) 40%,transparent)}
+.tab.add svg{width:26px;height:26px}
+@media (max-width:360px){.tab.add span.plus{width:50px;height:50px;margin-top:-18px}}
+/* sheets */
+.sheet{border-radius:24px 24px 0 0}
+.sheet .sh .btn.ghost{background:none;color:var(--link);padding-inline:4px;font-weight:500}
+.sheet .sh .btn.primary{box-shadow:none}
