@@ -501,3 +501,11 @@ details.adv[open] summary::after{transform:rotate(90deg)}
 .sheet{border-radius:24px 24px 0 0}
 .sheet .sh .btn.ghost{background:none;color:var(--link);padding-inline:4px;font-weight:500}
 .sheet .sh .btn.primary{box-shadow:none}
+/* bank import rows */
+.bkrow{display:flex;align-items:center;gap:10px;padding:10px 14px;border-top:1px solid var(--line)}
+.bkrow:first-child{border-top:0}
+.bkrow.off{opacity:.5}
+.bkr{display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex:none;max-width:46%}
+.bkr .btn{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bkr .btn .cic.s{width:18px;height:18px}.bkr .btn .cic.s svg{width:11px;height:11px}
+.btn.warnb{background:var(--warn-soft);color:var(--warn)}

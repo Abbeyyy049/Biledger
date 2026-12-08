@@ -88,7 +88,7 @@ const DEFAULT_CATS=[
   {id:'misc',name:'其他',subs:[['other','其他']]},
   {id:'income',name:'收入',kind:'in',subs:[['salary','薪資'],['rentin','租金收入'],['interest','利息／股息'],['refund','退款'],['gift','紅包／贈與'],['otherin','其他收入']]},
 ];
-const CFG_KEYS=['folders','assets','cats','methods','fields','jars','bills','buffer','currency','fyStart','budget','lastBackup'];
+const CFG_KEYS=['folders','assets','cats','methods','fields','jars','bills','buffer','currency','fyStart','budget','lastBackup','bankRules'];
 function defaultConfig(){
   return {v:4,folders:[{id:'f_me',name:'個人'}],assets:[],
     cats:DEFAULT_CATS.map(c=>({...c,subs:c.subs.map(([id,name])=>({id,name}))})),
@@ -758,7 +758,7 @@ function renderJar(){
       ${j.desc?`<div class="small muted">${esc(j.desc)}</div>`:''}
       <div class="bal num">${money(bal)}</div>
       <div class="note">${bal<0?`負數代表餘額不足 <b class="num">${money(-bal)}</b>`:`還可以扣 ${money(bal)}`}・低於 <span class="num">${money0(j.alert)}</span> 會提醒你</div>
-      <div class="acts"><button class="btn primary sm" data-act="request" data-eo data-id="${j.id}">匯出明細</button><button class="btn sm" data-act="deposit" data-eo data-id="${j.id}">存入</button>${S.jars.length>1?`<button class="btn sm" data-act="xfer" data-eo data-id="${j.id}">互轉</button>`:''}<button class="btn sm" data-act="adjust" data-eo data-id="${j.id}">取出</button></div>
+      <div class="acts"><button class="btn primary sm" data-act="request" data-eo data-id="${j.id}">匯出明細</button><button class="btn sm" data-act="deposit" data-eo data-id="${j.id}">存入</button>${S.jars.length>1?`<button class="btn sm" data-act="xfer" data-eo data-id="${j.id}">互轉</button>`:''}<button class="btn sm" data-act="adjust" data-eo data-id="${j.id}">取出</button><label class="btn sm ghost" data-eo>匯入銀行明細<input type="file" accept=".csv,text/csv" hidden data-bankjar="${j.id}"></label></div>
     </section>
     <div class="hint">記開銷時「從哪裡扣」選這個存錢罐，就會自動從這裡扣掉，不用再記第二次。</div>
     <div class="card list">${l.slice().reverse().map(r=>`<button class="item" data-act="${r.exp?'edit':'editmove'}" data-id="${r.exp?r.exp.id:r.mv.id}">
@@ -1057,6 +1057,7 @@ function renderSetup(){
         <div class="srow xrow"><span class="grow"><b>完整帳本 Excel</b><span class="tiny muted" style="display:block">所有紀錄：總覽、收支明細、月度損益、年度類別、資產收支、存錢罐和預算。也是完整備份，可以用「匯入」還原。</span><span class="tiny" style="display:block;margin-top:2px;${backupDays()>30?'color:var(--warn)':'color:var(--muted)'}">${backupText()}</span></span><button class="btn primary sm" data-act="exportx">匯出</button></div>
         <div class="srow xrow"><span class="grow"><b>單月報表 Excel</b><span class="tiny muted" style="display:block">只有一個月：收支摘要、明細和收據照片，適合每月給家人或會計看。</span></span><button class="btn sm" data-tab="report">選月份</button></div>
         ${canEdit()?`<button class="item" data-act="trash"><span class="cic" style="--k:var(--muted)">${ICON.trash}</span><span class="grow"><b>最近刪除</b><span class="tiny muted" style="display:block">刪掉的紀錄保留 ${TRASH_DAYS} 天，可以救回</span></span><span class="tiny muted num">${trashItems().length||''}</span><span class="faint">›</span></button>`:''}
+        ${canEdit()?`<div class="srow xrow"><span class="grow"><b>匯入銀行明細</b><span class="tiny muted" style="display:block">CommBank、ANZ、NAB、Westpac 網銀下載的 CSV 檔。會自動判斷類別、跳過重複，確認後才加進帳本。</span><details class="how" style="margin-top:4px"><summary>怎麼下載 CSV</summary><div class="tiny muted">用瀏覽器登入網路銀行（手機 App 通常不能下載）→ 點帳戶 → 交易紀錄（Transactions）→ 選日期範圍 → Export／Download → 選 <b>CSV</b>。<br>CommBank：NetBank → 帳戶 → Export；ANZ：Internet Banking → Transactions → Download；NAB：Transaction history → Export；Westpac：Transactions → Export。</div></details></span><label class="btn sm"><input type="file" id="bankfile" accept=".csv,text/csv" hidden>選檔案</label></div>`:''}
         <div class="srow"><span class="grow small muted">從 Excel 還原或搬家</span><label class="btn sm ghost" data-eo><input type="file" id="impfile" accept=".xlsx" hidden>匯入 Excel</label></div><div id="impwrap"></div></div>
 
       ${flags.length&&canEdit()?`<div class="card"><div class="srow"><b class="grow">匯入資料確認（${flags.length}）</b></div>
@@ -1065,6 +1066,7 @@ function renderSetup(){
   main.innerHTML=topbar('設定','',gearBtn())+`<div class="stack"><div class="seg" role="tablist" style="align-self:flex-start">${tabs.map(([k,l])=>`<button data-act="stab" data-v="${k}" aria-pressed="${setupTab===k}">${l}</button>`).join('')}</div>${body}</div>`;
   if(setupTab==='ledger')bindLedgerSettings();
   if(setupTab==='prefs')bindPush();
+  const bf=document.getElementById('bankfile');if(bf)bf.onchange=ev=>{const f=ev.target.files[0];ev.target.value='';if(f)bankImport(f)};
   const imp=document.getElementById('impfile');if(imp)imp.onchange=ev=>{const f=ev.target.files[0];if(f)importFlow(f,document.getElementById('impwrap'))};
   const fu=document.getElementById('fontup');if(fu)fu.onchange=async ev=>{const f=ev.target.files[0];if(!f)return;document.getElementById('fontmsg').textContent='讀取中…';
     try{await uploadFont(f);S.font='custom';applyFont('custom');saveCfg();toast('已套用字型');renderSetup()}catch(e){document.getElementById('fontmsg').textContent='';toast(e.message)}};
@@ -1194,7 +1196,8 @@ document.addEventListener('click',ev=>{
     guide:()=>onboarding(),
   })[act]?.();
 });
-document.addEventListener('change',ev=>{const el=ev.target.closest('[data-edit]');if(el&&!el.closest('#sheetroot'))setupEdit(el)});
+document.addEventListener('change',ev=>{const bj=ev.target.closest('[data-bankjar]');if(bj){const f=bj.files[0];bj.value='';if(f)bankImport(f,bj.dataset.bankjar);return}
+  const el=ev.target.closest('[data-edit]');if(el&&!el.closest('#sheetroot'))setupEdit(el)});
 window.addEventListener('hashchange',()=>{const h=location.hash.slice(1);if(h&&h!==tab&&VIEWS[h])go(h)});
 let rt;window.addEventListener('resize',()=>{clearTimeout(rt);rt=setTimeout(()=>{if(tab==='chart')renderChart()},150)});
 
@@ -1638,6 +1641,130 @@ function viewExpense(e){
     const r=root.querySelector('#vrc');if(r)r.onclick=()=>showReceipt(e.id);
     bindComments(root,e.id);
   });
+}
+
+/* ---------- 匯入銀行明細: CSV files from CommBank, ANZ, NAB, Westpac (and most others) ----------
+   Read on this device only. Columns are found by their names, or by their contents when the file has no header row.
+   Each imported row keeps the bank's description (orig) and a reference (bankRef) so the same row is never imported twice,
+   and the category picked for a merchant is remembered (cfg.bankRules) for next time. */
+function parseCSV(t){
+  t=t.replace(/^﻿/,'');const rows=[];let row=[],f='',q=false;
+  const end=()=>{row.push(f);f='';if(row.some(x=>x.trim()))rows.push(row.map(x=>x.trim()));row=[]};
+  for(let i=0;i<t.length;i++){const c=t[i];
+    if(q){if(c==='"'){if(t[i+1]==='"'){f+='"';i++}else q=false}else f+=c}
+    else if(c==='"')q=true;else if(c===','){row.push(f);f=''}
+    else if(c==='\n'||c==='\r'){if(c==='\r'&&t[i+1]==='\n')i++;end()}else f+=c}
+  end();return rows;
+}
+const MON={jan:1,feb:2,mar:3,apr:4,may:5,jun:6,jul:7,aug:8,sep:9,oct:10,nov:11,dec:12};
+function bankDate(v){
+  const s=String(v||'').trim(),y4=y=>+y<100?2000+ +y:+y,ok=(y,m,d)=>y>1990&&y<2100&&m>=1&&m<=12&&d>=1&&d<=31?`${y}-${pad(m)}-${pad(d)}`:null;let m;
+  if((m=s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/)))return ok(+m[1],+m[2],+m[3]);
+  if((m=s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})$/)))return ok(y4(m[3]),+m[2],+m[1]);
+  if((m=s.match(/^(\d{1,2})[ -]([A-Za-z]{3})[a-z]*[ -](\d{2}|\d{4})$/))&&MON[m[2].toLowerCase()])return ok(y4(m[3]),MON[m[2].toLowerCase()],+m[1]);
+  return null;
+}
+function bankNum(v){
+  let s=String(v??'').replace(/[$,\s]/g,''),neg=false;if(!s)return null;
+  if(/^\(.*\)$/.test(s)){neg=true;s=s.slice(1,-1)}
+  if(/CR$/i.test(s))s=s.slice(0,-2);else if(/DR$/i.test(s)){neg=!neg;s=s.slice(0,-2)}
+  if(!/^[+-]?\d+(\.\d+)?$/.test(s))return null;const n=parseFloat(s);return neg?-n:n;
+}
+function bankRows(text){
+  const rows=parseCSV(text);let i=0,head=null;
+  while(i<rows.length&&i<6&&!rows[i].some(bankDate)){head=rows[i];i++}
+  const data=rows.slice(i).filter(r=>r.some(bankDate));
+  if(!data.length)throw new Error('找不到交易紀錄。請確認是從網路銀行下載的 CSV 檔');
+  const n=Math.max(...data.map(r=>r.length)),cols=[...Array(n).keys()],sample=data.slice(0,60);
+  const frac=(c,fn)=>sample.filter(r=>fn(r[c])).length/sample.length;
+  const H=c=>(head?.[c]||'').toLowerCase(),find=re=>cols.find(c=>re.test(H(c)));
+  let dc=find(/date/);if(dc===undefined||frac(dc,bankDate)<.8)dc=cols.find(c=>frac(c,bankDate)>=.8);
+  const letters=c=>sample.reduce((t,r)=>t+((r[c]||'').match(/[A-Za-z一-鿿]/g)||[]).length,0);
+  let dsc=find(/narrative|description|transaction details|details|memo|particulars|payee/);
+  if(dsc===undefined)dsc=cols.filter(c=>c!==dc).sort((a,b)=>letters(b)-letters(a))[0];
+  const deb=find(/debit|withdraw/),cre=find(/credit|deposit/);let amt=deb!==undefined&&cre!==undefined?undefined:find(/amount/);
+  if(amt===undefined&&(deb===undefined||cre===undefined))amt=cols.find(c=>c!==dc&&c!==dsc&&!/balance/.test(H(c))&&frac(c,x=>bankNum(x)!==null)>=.9);
+  if(dc===undefined||(amt===undefined&&deb===undefined))throw new Error('看不懂這個檔案的欄位。請下載 CSV 格式的交易明細');
+  const seen={};
+  return data.map(r=>{const date=bankDate(r[dc]);let a=amt!==undefined?bankNum(r[amt]):(Math.abs(bankNum(r[cre])||0)-Math.abs(bankNum(r[deb])||0));
+    const desc=(r[dsc]||'').replace(/\s+/g,' ').trim();a=Math.round((a||0)*100)/100;
+    const base=`${date}|${a}|${desc.toLowerCase()}`,k=seen[base]=(seen[base]||0)+1;
+    return {date,amount:a,desc,ref:base+'|'+k}}).filter(x=>x.date&&x.amount);
+}
+// merchant key: the first words of the description without card numbers, dates and states
+const bankKey=d=>String(d||'').toLowerCase().replace(/value date.*$/,' ').replace(/\b(card|xx+\d*|aus|au|nsw|qld|vic|sa|wa|tas|nt|act|pty|ltd)\b/g,' ')
+  .replace(/[^a-z一-鿿 ]+/g,' ').replace(/\s+/g,' ').trim().split(' ').filter(w=>w.length>1).slice(0,3).join(' ');
+const BANK_OUT=[[/woolworths|coles|aldi|\biga\b|costco|harris farm|foodworks|asian grocer/,'grocery'],[/uber ?eats|doordash|menulog|mcdonald|kfc|hungry jack|cafe|coffee|restaurant|sushi|domino|pizza|guzman|grill'?d|subway|bakery|noodle|ramen|bubble tea|chatime|gong cha/,'food'],
+  [/origin|\bagl\b|energy ?australia|alinta|red energy|simply energy|powershop|ergon|energex|momentum energy/,'elec'],[/urban utilities|unitywater|water/,'water'],[/\bgas\b|elgas|origin lpg/,'gas'],
+  [/telstra|optus|vodafone|belong|amaysim|boost mobile|lebara|felix mobile|aldi mobile/,'phone'],[/aussie broadband|\btpg\b|iinet|superloop|\bdodo\b|launtel|\bnbn\b|internode/,'internet'],
+  [/netflix|spotify|disney|\bstan\b|youtube|apple\.com|icloud|google|openai|chatgpt|anthropic|claude|binge|kayo|prime video|microsoft|adobe|quizlet/,'subscr'],
+  [/ampol|caltex|\bbp\b|shell|7-?eleven|puma|united petrol|liberty|metro petroleum|supercharg|evie|chargefox/,'fuel'],[/translink|\bopal\b|myki|go card|\buber\b(?! ?eats)|didi|taxi|13cabs|qantas|virgin|jetstar/,'transit'],
+  [/parking|care park|carepark/,'parking'],[/linkt|e-?toll|citylink|transurban|go via/,'toll'],[/chemist|pharmacy|priceline|medical|clinic|doctor|dental|physio|pathology|hospital/,'medical'],
+  [/bunnings|ikea|kmart|target|big w|officeworks|jb ?hi|harvey norman|good guys|amazon|ebay|uniqlo|myer|david jones|temu|shein/,'shopping'],[/hoyts|event cinema|cinema|ticketek|ticketmaster|steam|playstation|nintendo/,'fun'],
+  [/university|tafe|school|\buq\b|\bqut\b|griffith|tuition/,'edu'],[/\brent\b|ray white|lj hooker|harcourts|property management|realestate/,'rent'],[/council|rates/,'council'],[/body corp|strata/,'bodycorp'],
+  [/transport and main roads|\btmr\b|rego|registration|service nsw|vicroads/,'rego'],[/mycar|ultra ?tune|mechanic|tyre|car service|midas/,'service'],
+  [/nib|bupa|medibank|\bhcf\b|\bahm\b|health insurance/,'healthins'],[/aami|nrma|racq|racv|budget direct|allianz|qbe|suncorp|youi|bingle|\bgio\b|insurance/,'carins']];
+const BANK_IN=[[/salary|payroll|wage|\bpay\b|centrelink/,'salary'],[/interest|bonus interest/,'interest'],[/dividend|distribution/,'interest'],[/refund|reversal|cashback|return/,'refund'],[/rent|ray white|lj hooker|harcourts|property/,'rentin']];
+const BANK_XFER=/transfer|\btfr\b|osko|payid|fast transfer|internal|own account|to saver|from saver|savings|netbank|anz internet|nab internet|westpac online|cash deposit|atm/;
+function bankGuess(r){
+  const out=r.amount<0,txt=r.desc.toLowerCase(),key=bankKey(r.desc),M=subMap(),okSub=x=>M[x]&&isInSub(x)===!out;
+  const rule=S.bankRules?.[key];if(rule&&(rule.sub==='__move'||okSub(rule.sub)))return {sub:rule.sub,asset:rule.asset||'',how:'上次的選擇'};
+  const hist=S.expenses.filter(e=>e.orig&&bankKey(e.orig)===key&&okSub(e.sub)).sort((a,b)=>a.date<b.date?1:-1)[0];
+  if(hist)return {sub:hist.sub,asset:hist.asset||'',how:'之前的紀錄'};
+  if(BANK_XFER.test(txt))return {sub:'__move',asset:'',how:'看起來是轉帳'};
+  for(const [re,x] of out?BANK_OUT:BANK_IN)if(re.test(txt)&&okSub(x))return {sub:x,asset:'',how:'自動判斷'};
+  const fb=out?(okSub('other')?'other':S.cats.find(c=>c.kind!=='in'&&c.subs.length)?.subs.at(-1)?.id):(okSub('otherin')?'otherin':S.cats.find(c=>c.kind==='in'&&c.subs.length)?.subs.at(-1)?.id);
+  return {sub:fb||'',asset:'',how:'',unsure:true};
+}
+async function bankImport(file,jarHint){
+  let rows;try{rows=bankRows(await file.text())}catch(e){toast(e.message);return}
+  const refs=new Set([...S.expenses,...(S.trash||[]),...S.moves,...(S.movesTrash||[])].map(x=>x.bankRef).filter(Boolean));
+  let jar=jarHint&&jarOf(jarHint)?jarHint:S.jars[0]?.id||'';
+  const items=rows.sort((a,b)=>a.date<b.date?1:-1).map(r=>{const g=bankGuess(r);let on=true,flag='';
+    if(refs.has(r.ref)){on=false;flag='已經匯入過'}
+    else if(S.expenses.some(e=>!e.bankRef&&Math.abs(+e.amount-Math.abs(r.amount))<0.005&&isIn(e)===(r.amount>0)&&Math.abs(diff(e.date,r.date))<=3)){on=false;flag='可能已經記過'}
+    return {...r,...g,on,flag,dup:flag==='已經匯入過'}});
+  let view='all';
+  const subLabel=it=>it.sub==='__move'?'存錢罐轉帳':it.sub?subName(it.sub):'選類別';
+  openSheet('匯入銀行明細',`<div class="stack">
+    <div class="fgroup"><div class="f"><label for="bkjar">這是哪個帳戶</label><select id="bkjar" data-title="這份明細是哪個帳戶">${S.jars.map(j=>`<option value="${j.id}"${j.id===jar?' selected':''}>${esc(j.name)}</option>`).join('')}<option value=""${jar?'':' selected'}>不對應存錢罐</option></select></div></div>
+    <div class="hint">選這個銀行帳戶對應的存錢罐：支出會從罐子扣、收入存進罐子，罐子餘額就會跟銀行一致。標成「存錢罐轉帳」的是自己帳戶之間搬錢，不算收入或支出。</div>
+    <div class="seg" id="bkf" style="align-self:flex-start"></div>
+    <div class="card list" id="bklist"></div>
+    <div id="bkpick" hidden></div></div>`,root=>{
+    const $=q=>root.querySelector(q);
+    const draw=()=>{
+      const n={all:items.length,on:items.filter(x=>x.on).length,check:items.filter(x=>x.unsure||x.flag).length,off:items.filter(x=>!x.on).length};
+      $('#bkf').innerHTML=[['all','全部'],['on','要匯入'],['check','需要確認'],['off','略過']].map(([k,l])=>`<button type="button" data-v="${k}" aria-pressed="${view===k}">${l} ${n[k]}</button>`).join('');
+      const vis=items.map((x,i)=>[x,i]).filter(([x])=>view==='all'||(view==='on'?x.on:view==='off'?!x.on:(x.unsure||x.flag)));
+      $('#bklist').innerHTML=vis.slice(0,400).map(([x,i])=>`<div class="bkrow${x.on?'':' off'}"><button type="button" class="chk${x.on?' on':''}" data-t="${i}" aria-label="${x.on?'不要匯入':'要匯入'}">${x.on?ICON.check:''}</button>
+        <span class="grow"><span class="ell" style="display:block;font-weight:600">${esc(x.desc)}</span><span class="tiny muted">${slash(x.date)}${x.flag?`・<span style="color:var(--warn)">${x.flag}</span>`:x.how?`・${x.how}`:''}</span></span>
+        <span class="bkr"><span class="num${x.amount>0?' pos':''}" style="font-weight:700">${money(x.amount,true)}</span><button type="button" class="btn sm${x.unsure?' warnb':''}" data-c="${i}">${x.sub&&x.sub!=='__move'?catIcon(catOf(x.sub)?.id,true,x.sub):''}${esc(subLabel(x))}</button></span></div>`).join('')+(vis.length>400?`<div class="empty">還有 ${vis.length-400} 筆，先處理上面的，或用上方分類篩選</div>`:'')||'<div class="empty">沒有資料</div>';
+      $('#bkok').textContent=`匯入 ${n.on} 筆`;
+      root.querySelectorAll('#bkf [data-v]').forEach(b=>b.onclick=()=>{view=b.dataset.v;draw()});
+      root.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{const x=items[+b.dataset.t];x.on=!x.on;draw()});
+      root.querySelectorAll('[data-c]').forEach(b=>b.onclick=()=>{const x=items[+b.dataset.c],box=$('#bkpick');
+        box.innerHTML=`<select data-title="${esc(x.desc)}" data-layout="grid">${subOptions(x.sub==='__move'?'':x.sub,false,x.amount>0?'in':'out')}<optgroup label="不算收入或支出"><option value="__move"${x.sub==='__move'?' selected':''}>存錢罐轉帳</option></optgroup></select>`;
+        const sel=box.querySelector('select');
+        sel.onchange=()=>{const k=bankKey(x.desc);items.forEach(y=>{if(y===x||(bankKey(y.desc)===k&&(y.unsure||y.how==='自動判斷')&&(y.amount>0)===(x.amount>0))){y.sub=sel.value;y.unsure=false;y.how=y===x?'':'同一家，跟著改'}});x.on=true;draw()};
+        setTimeout(()=>openPicker(sel),0)});
+    };
+    $('#bkjar').onchange=()=>{jar=$('#bkjar').value};
+    $('#bkok').onclick=()=>{
+      const pick=items.filter(x=>x.on);if(!pick.length){toast('沒有勾選要匯入的資料');return}
+      if(!jar&&pick.some(x=>x.sub==='__move')){toast('「存錢罐轉帳」要先選這是哪個存錢罐');return}
+      const t=Date.now(),rules={...(S.bankRules||{})};let ne=0,nm=0;
+      pick.forEach((x,k)=>{
+        if(x.sub==='__move'){const m={id:uid('m'),jar,kind:x.amount>0?'in':'out',amount:Math.abs(x.amount),date:x.date,note:x.desc,bankRef:x.ref,at:t+k};S.moves.push(m);B.putMove(clean(m)).catch(fail);nm++}
+        else{const e={id:uid('e'),name:'',asset:x.asset||'',sub:x.sub,date:x.date,amount:Math.abs(x.amount),src:jar||NONE,note:'',ps:'',pe:'',status:'paid',due:'',extra:{},cycle:billCycle(x.asset||'',x.sub)||'once',orig:x.desc,bankRef:x.ref,at:t+k};
+          S.expenses.push(e);B.putExpense(clean(e)).catch(fail);ne++}
+        rules[bankKey(x.desc)]={sub:x.sub,...(x.asset?{asset:x.asset}:{})};
+      });
+      const keys=Object.keys(rules);if(keys.length>800)keys.slice(0,keys.length-800).forEach(k=>delete rules[k]);
+      S.bankRules=rules;saveCfg();closeSheet();rerender();toast(`已匯入 ${ne} 筆收支${nm?`、${nm} 筆存錢罐轉帳`:''}`);
+    };
+    draw();
+  },{label:'匯入',id:'bkok'});
 }
 
 /* ---------- home banners: logging reminder, backup, iPhone home screen ---------- */
