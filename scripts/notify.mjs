@@ -1,5 +1,5 @@
 // Sends the daily reminder notifications. Run every hour by .github/workflows/notify.yml.
-// For each person who turned notifications on, at the hour they chose (in their time zone),
+// For each person who turned notifications on, once a day at (or soon after) the hour they chose (in their time zone),
 // it checks every ledger they belong to and sends one notification per ledger that has something due.
 import { remindersFor, messageFor, localNow } from './reminders.mjs';
 
@@ -17,7 +17,8 @@ export async function run({ db, send, now = new Date(), FieldPath, FieldValue, l
     const who = `user ${u.id.slice(0, 6)}…`;
     if (!p?.on || !tokens.length) { if (p) log(`${who}: notifications off or no device`); continue; }
     const { date, hour } = localNow(now, p.tz);
-    if (hour !== (p.hour ?? 9)) { log(`${who}: ${tokens.length} device(s), waits for ${p.hour ?? 9}:00 (${p.tz}); now ${hour}:00`); continue; }
+    // GitHub often runs the hourly schedule late or skips an hour, so send at the first run at or after the chosen hour
+    if (hour < (p.hour ?? 9)) { log(`${who}: ${tokens.length} device(s), waits for ${p.hour ?? 9}:00 (${p.tz}); now ${hour}:00`); continue; }
     if (p.lastSent === date) { log(`${who}: already notified today`); continue; }
     const ledgers = await db.collection('ledgers').where(new FieldPath('members', u.id), 'in', ROLES).get();
     const messages = [];

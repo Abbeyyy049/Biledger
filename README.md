@@ -66,7 +66,7 @@ users/{uid}/...                        舊版資料，第一次登入新版時�
 
 - App：設定 → 偏好 → 推播通知。iPhone 要 iOS 16.4 以上，而且要先「加入主畫面」，從主畫面打開才能開啟。
 - 每台裝置的通知代碼存在 `users/{uid}/meta/push`，連同提醒時間、時區、要提醒的種類和帳本。
-- `.github/workflows/notify.yml` 每小時執行 `scripts/notify.mjs`：到了每個人設定的時間，就檢查他所屬的帳本，
+- `.github/workflows/notify.yml` 每小時執行 `scripts/notify.mjs`：到了每個人設定的時間（GitHub 排程常延遲，所以是「到時間後第一次執行」，一天一次），就檢查他所屬的帳本，
   有快到期的固定帳單、待繳紀錄或低於提醒金額的存錢罐，就透過 Firebase Cloud Messaging 送一則通知。
 - 需要的設定：
   1. Firebase 主控台 → 專案設定 → Cloud Messaging → 網路設定 → Web Push 憑證 → 產生金鑰組，把「公開金鑰」填到 `js/backend.js` 的 `VAPID_KEY`。
