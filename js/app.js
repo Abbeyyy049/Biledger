@@ -866,7 +866,9 @@ function jarForm(j){
 const billCycle=(asset,sub)=>S.bills.find(b=>b.sub===sub&&(b.asset||'')===(asset||''))?.cycle||null;
 // the 使用期間 field is only for bills that cover a period (utilities, insurance, rent, subscriptions…)
 const PERIOD_SUBS=new Set(['subscr','rent','mortgage','bodycorp','council','rego','landtax','internet','phone','elec','water','gas']);
-const wantsPeriod=(asset,sub)=>!!billCycle(asset,sub)||['util','ins'].includes(catOf(sub)?.id)||PERIOD_SUBS.has(sub);
+// a sub-category can switch it on or off itself (sub.period); otherwise the built-in guess is used
+const periodAuto=(sub,cat)=>['util','ins'].includes(cat)||PERIOD_SUBS.has(sub);
+const wantsPeriod=(asset,sub)=>{const p=subMap()[sub]?.period;return typeof p==='boolean'?p:!!billCycle(asset,sub)||periodAuto(sub,catOf(sub)?.id)};
 function lastOf(asset,sub,except){return paid().filter(e=>e.asset===asset&&e.sub===sub&&e.id!==except).sort((a,b)=>a.date<b.date?-1:1).at(-1)}
 function expenseForm(e,preset){
   const isNew=!e;
@@ -1334,17 +1336,21 @@ function subForm(subId,catId){
   const used=isNew?0:S.expenses.filter(e=>e.sub===subId).length;let icon=sub.icon||null;
   const cid=()=>root0?.querySelector('#scat')?.value||home.id,def=()=>subDefault(cid(),sub.id);let root0=null;
   const face=()=>`${badge(icon||def(),catColor(cid()),true)}<span>換圖示</span>${CHEV}`;
+  let per=typeof sub.period==='boolean'?sub.period:(!isNew&&S.bills.some(b=>b.sub===sub.id))||periodAuto(sub.id,home.id);
   openSheet(isNew?'新增小類':'編輯小類',`<div class="form"><div class="fgroup">
     <div class="f"><label>圖示</label><button type="button" class="fsel" id="sicon">${face()}</button></div>
     <div class="f"><label for="sname">名稱</label><input id="sname" type="text" value="${esc(sub.name)}" placeholder="例如：保母、健身房"></div>
-    <div class="f"><label for="scat">大類</label><select id="scat" data-title="放在哪個大類">${S.cats.map(c=>`<option value="${c.id}" data-cat="${c.id}"${c.id===home.id?' selected':''}>${esc(c.name)}</option>`).join('')}</select></div></div>
+    <div class="f"><label for="scat">大類</label><select id="scat" data-title="放在哪個大類">${S.cats.map(c=>`<option value="${c.id}" data-cat="${c.id}"${c.id===home.id?' selected':''}>${esc(c.name)}</option>`).join('')}</select></div>
+    <div class="f"><label class="grow" style="width:auto">使用期間<span class="tiny muted" style="display:block;font-weight:400">記這類帳時可以填「用了哪段時間」，例如電費 3/1–3/31</span></label><div class="seg" id="sper"><button type="button" data-per="1" aria-pressed="${per}">要</button><button type="button" data-per="0" aria-pressed="${!per}">不要</button></div></div></div>
+    <div class="hint">按月、按季付的帳單（水電、保險、房租、訂閱、保母、健身房…）建議選「要」，圖表就能把金額平均分到它涵蓋的月份。</div>
     ${isNew?'':used?`<div class="hint">有 ${used} 筆開銷用這個小類，所以不能刪除；可以改名或搬到別的大類。</div>`:'<button class="btn danger" id="sdel">刪除這個小類</button>'}</div>`,root=>{
     const $=q=>root.querySelector(q);
     root0=root;
     $('#sicon').onclick=()=>iconPicker(icon,k=>{icon=k;$('#sicon').innerHTML=face()},{color:catColor(cid()),def:def()});
     $('#scat').addEventListener('change',()=>{$('#sicon').innerHTML=face()});
+    root.querySelectorAll('[data-per]').forEach(b=>b.onclick=()=>{per=b.dataset.per==='1';root.querySelectorAll('[data-per]').forEach(x=>x.setAttribute('aria-pressed',x===b))});
     $('#ssave').onclick=()=>{const name=$('#sname').value.trim();if(!name){toast('請輸入名稱');return}
-      sub.name=name;if(icon)sub.icon=icon;else delete sub.icon;const to=S.cats.find(c=>c.id===$('#scat').value);
+      sub.name=name;sub.period=per;if(icon)sub.icon=icon;else delete sub.icon;const to=S.cats.find(c=>c.id===$('#scat').value);
       if(!isNew&&to!==home)home.subs=home.subs.filter(x=>x!==sub);if(isNew||to!==home)to.subs.push(sub);
       saveCfg();closeSheet();renderSetup();toast(isNew?'已新增':'已更新')};
     if($('#sdel'))$('#sdel').onclick=()=>{closeSheet();withUndo(`已刪除小類「${sub.name}」`,()=>{home.subs=home.subs.filter(x=>x!==sub)})};
