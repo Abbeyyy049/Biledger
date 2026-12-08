@@ -238,6 +238,13 @@ export function subscribe(ledgerId, { onLedger, onConfig, onExpenses, onMoves, o
 }
 
 export const saveConfig = cfg => setDoc(cfgRef(), cfg);
+// a one-time read of another ledger (全部帳本總覽); records in 最近刪除 are left out
+export async function ledgerSnapshot(id) {
+  const base = doc(db, 'ledgers', id);
+  const [cfg, ex, mv] = await Promise.all([getDoc(doc(base, 'meta', 'config')), getDocs(collection(base, 'expenses')), getDocs(collection(base, 'moves'))]);
+  const live = s => s.docs.map(d => d.data()).filter(x => !x.deleted);
+  return { cfg: cfg.exists() ? cfg.data() : {}, expenses: live(ex), moves: live(mv) };
+}
 export const putExpense = e => setDoc(doc(col('expenses'), e.id), e);
 export const delExpense = id => Promise.all([deleteDoc(doc(col('expenses'), id)), deleteDoc(doc(col('receipts'), id))]);
 export const putMove = m => setDoc(doc(col('moves'), m.id), m);

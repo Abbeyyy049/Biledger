@@ -26,16 +26,18 @@ export function localNow(now, tz) {
 /**
  * @param ledger { name, cfg, expenses: [], moves: [] }
  * @param today  "YYYY-MM-DD" in the person's time zone
- * @param types  { bills: bool (recurring bills coming up), due: bool (records marked 待繳), jars: bool, log: days (0 = off) }
- * @returns { bills: [{date, days, name, amount, estimate}], jars: [{name, balance, alert}], log: {days} | null }
+ * @param types  { bills: bool (recurring bills coming up), due: bool (records marked 待繳), jars: bool, log: days (0 = off),
+ *                 budget: bool (yearly budget 90% used / over), backup: bool (monthly reminder to export Excel) }
+ * @param ctx    { role: the person's role in this ledger, budgetSent: "fy:level" already announced }
+ * @returns { bills: [{date, days, name, amount, estimate}], jars: [{name, balance, alert}], log: {days} | null, budget, backup }
  */
-export function remindersFor(ledger, today, types = { bills: true, jars: true }) {
+export function remindersFor(ledger, today, types = { bills: true, jars: true }, ctx = {}) {
   const cfg = ledger.cfg || {}, cats = cfg.cats || [], assets = cfg.assets || [];
-  const subInfo = {}; cats.forEach(c => (c.subs || []).forEach(s => { subInfo[s.id] = { name: s.name, income: c.kind === 'in' }; }));
+  const subInfo = {}; cats.forEach(c => (c.subs || []).forEach(s => { subInfo[s.id] = { name: s.name, income: c.kind === 'in', cat: c.id }; }));
   const assetName = id => { const a = assets.find(x => x.id === id); return a ? (a.nick && ['house', 'apartment', 'land', 'shop', 'company', 'office', 'factory', 'barn'].includes(a.kind) ? a.nick : a.name) : ''; };
   const label = (sub, asset, name) => [name || subInfo[sub]?.name || '帳單', assetName(asset)].filter(Boolean).join('・');
   const paid = (ledger.expenses || []).filter(e => e.status === 'paid');
-  const out = { bills: [], jars: [], log: null };
+  const out = { bills: [], jars: [], log: null, budget: null, backup: null };
   const wantBills = types.bills !== false, wantDue = (types.due ?? types.bills) !== false;
   const due = (ledger.expenses || []).filter(e => e.status === 'due');
 
@@ -78,6 +80,28 @@ export function remindersFor(ledger, today, types = { bills: true, jars: true })
       if (balance < +j.alert) out.jars.push({ name: j.name, balance, alert: +j.alert });
     }
   }
+  // yearly budget: the app saves the current year's budget total in cfg.budget.cur; "used" is counted the same way as the app's 預算 page
+  const bud = cfg.budget || {};
+  if (types.budget !== false) {
+    const fs = +cfg.fyStart || 1, y = +today.slice(0, 4), fy = +today.slice(5, 7) >= fs ? y : y - 1;
+    const start = `${fy}-${String(fs).padStart(2, '0')}-01`, end = addMonths(start, 12);
+    const total = +bud.plans?.[fy]?.total || (bud.cur?.fy === fy ? +bud.cur.total : 0);
+    if (total > 0) {
+      const inBudget = new Set((cfg.bills || []).filter(b => b.on && b.inBudget !== false && CYC_MONTHS[b.cycle] && !subInfo[b.sub]?.income).map(b => b.asset + '|' + b.sub));
+      const anyBill = new Set((cfg.bills || []).map(b => b.asset + '|' + b.sub));
+      const spend = paid.filter(e => !subInfo[e.sub]?.income && e.date >= start && e.date < end);
+      let used = spend.filter(e => inBudget.has(e.asset + '|' + e.sub)).reduce((t, e) => t + +e.amount, 0);
+      if (+bud.extra > 0) used += spend.filter(e => subInfo[e.sub]?.cat !== 'buy' && !anyBill.has(e.asset + '|' + e.sub)).reduce((t, e) => t + +e.amount, 0);
+      const pct = used / total, level = pct >= 1 ? 100 : pct >= 0.9 ? 90 : 0;
+      const [sFy, sLevel] = String(ctx.budgetSent || '').split(':').map(Number);
+      if (level && !(sFy === fy && sLevel >= level)) out.budget = { level, pct, used, total, key: `${fy}:${level}` };
+    }
+  }
+  // on the 1st of each month, people who can edit are reminded to export a backup if the last one is 25+ days old
+  if (types.backup !== false && ['owner', 'editor'].includes(ctx.role) && today.slice(8) === '01' && (ledger.expenses || []).length) {
+    const days = cfg.lastBackup ? daysBetween(iso(cfg.lastBackup), today) : null;
+    if (days === null || days >= 25) out.backup = { days };
+  }
   return out;
 }
 
@@ -90,11 +114,14 @@ export function messageFor(ledgerName, r, currency) {
     ...r.bills.map(b => `${b.name} ${md(b.date)}（${when(b.days)}）${b.estimate ? '約 ' : ''}${fmt(b.amount)}`),
     ...r.jars.map(j => `存錢罐「${j.name}」餘額 ${fmt(j.balance)}，低於 ${fmt(j.alert)}`),
   ];
+  if (r.budget) lines.push(r.budget.level >= 100 ? `今年的支出已超出預算（${fmt(r.budget.used)}／預算 ${fmt(r.budget.total)}）` : `今年預算已經用了 ${Math.floor(r.budget.pct * 100)}%（${fmt(r.budget.used)}／${fmt(r.budget.total)}）`);
   if (r.log) lines.push(`已經 ${r.log.days} 天沒有記帳了（上次 ${md(r.log.last)}），記得把最近的收支補上`);
+  if (r.backup) lines.push(r.backup.days === null ? '每月備份提醒：還沒有匯出過 Excel 備份，到「設定 → 帳號」匯出一份' : `每月備份提醒：上次匯出 Excel 是 ${r.backup.days} 天前，記得再匯出一份`);
   if (!lines.length) return null;
   const title = r.bills.length
     ? `${ledgerName}：${r.bills.length} 筆帳單${r.bills.some(b => b.days < 0) ? '要繳（含逾期）' : '快到期'}`
-    : r.jars.length ? `${ledgerName}：存錢罐餘額不足` : `${ledgerName}：該記帳囉`;
+    : r.jars.length ? `${ledgerName}：存錢罐餘額不足` : r.budget ? `${ledgerName}：${r.budget.level >= 100 ? '支出超出預算' : '預算快用完了'}`
+    : r.log ? `${ledgerName}：該記帳囉` : `${ledgerName}：記得備份`;
   const more = lines.length > 4 ? `\n…還有 ${lines.length - 4} 項，打開 App 看全部` : '';
   return { title, body: lines.slice(0, 4).join('\n') + more };
 }

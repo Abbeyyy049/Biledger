@@ -397,3 +397,36 @@ main{min-width:0;overflow-x:clip}
 .sw:active{opacity:.7}
 /* pinned jars on the home page: all the same size */
 @media (min-width:560px) and (max-width:899px){.jarcards{grid-template-columns:repeat(auto-fill,minmax(260px,1fr))}}
+
+/* home banners, one-tap bill rows, trash, onboarding */
+.banner{display:flex;align-items:center;gap:10px;padding:10px 8px 10px 12px;border-radius:16px;background:var(--surface);border:1px solid color-mix(in srgb,var(--accent) 35%,var(--line))}
+.banner .dot{background:color-mix(in srgb,var(--accent) 14%,transparent);color:var(--accent)}
+.banner .btn{flex:none}
+.banner .xbtn{width:28px;height:28px}
+.uprow{display:flex;align-items:center;gap:6px;padding-right:12px;border-top:1px solid var(--line)}
+.uprow:first-child{border-top:0}
+.uprow .item{border-top:0;flex:1;min-width:0;padding-right:6px}
+.quick{flex:none}
+details.how{margin-top:2px}
+details.how summary,details.adv summary{cursor:pointer;list-style:none}
+details.how summary{font-size:13px;color:var(--accent);font-weight:600}
+details.how summary::-webkit-details-marker,details.adv summary::-webkit-details-marker{display:none}
+details.how[open] summary{margin-bottom:6px}
+details.adv summary::after{content:'›';color:var(--faint);margin-left:8px;transition:transform .15s}
+details.adv[open] summary::after{transform:rotate(90deg)}
+.xrow{align-items:flex-start}
+.xrow .btn{flex:none;margin-top:2px}
+.steps{margin:0;padding:0 0 0 4px;list-style:none;counter-reset:st;display:flex;flex-direction:column;gap:14px}
+.steps li{counter-increment:st;display:grid;grid-template-columns:30px 1fr;column-gap:10px}
+.steps li::before{content:counter(st);grid-row:span 2;width:28px;height:28px;border-radius:50%;background:var(--accent);color:var(--accent-ink);display:grid;place-items:center;font-weight:700;font-size:14px}
+.steps b{font-size:15px}
+.steps span{font-size:13px;color:var(--muted)}
+.onb{display:flex;flex-direction:column;gap:16px;padding:4px 2px 8px}
+.onbcard{display:flex;flex-direction:column;align-items:center;text-align:center;gap:10px;min-height:230px;padding-top:8px}
+.onbcard h3{margin:0;font-size:22px}
+.onbcard p{margin:0;font-size:15px;line-height:1.65;color:var(--ink);max-width:34em}
+.dot.big{width:64px;height:64px;border-radius:20px;background:color-mix(in srgb,var(--accent) 14%,transparent);color:var(--accent)}
+.dot.big svg{width:30px;height:30px}
+.dots{display:flex;justify-content:center;gap:6px}
+.dots i{width:7px;height:7px;border-radius:50%;background:var(--line)}
+.dots i.on{background:var(--accent);width:20px;border-radius:4px}

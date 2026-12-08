@@ -1,4 +1,4 @@
-// Sends the daily reminder notifications. Run every hour by .github/workflows/notify.yml.
+// Sends the daily reminder notifications. Run every 15 minutes by .github/workflows/notify.yml.
 // For each person who turned notifications on, once a day at (or soon after) the hour they chose (in their time zone),
 // it checks every ledger they belong to and sends one notification per ledger that has something due.
 import { remindersFor, messageFor, localNow } from './reminders.mjs';
@@ -26,9 +26,11 @@ export async function run({ db, send, now = new Date(), FieldPath, FieldValue, l
       if (p.ledgers?.[l.id] === false) continue;
       const [cfg, ex, mv] = await Promise.all([l.ref.collection('meta').doc('config').get(), l.ref.collection('expenses').get(), l.ref.collection('moves').get()]);
       if (!cfg.exists) continue;
-      const r = remindersFor({ cfg: cfg.data(), expenses: ex.docs.map(d => d.data()), moves: mv.docs.map(d => d.data()) }, date, p.types || {});
+      const live = snap => snap.docs.map(d => d.data()).filter(x => !x.deleted); // skip 最近刪除
+      const role = l.data().members?.[u.id];
+      const r = remindersFor({ cfg: cfg.data(), expenses: live(ex), moves: live(mv) }, date, p.types || {}, { role, budgetSent: p.budgetSent?.[l.id] });
       const m = messageFor(l.data().name, r, cfg.data().currency);
-      if (m) messages.push({ ...m, lid: l.id });
+      if (m) messages.push({ ...m, lid: l.id, budgetKey: r.budget?.key });
     }
     const dead = new Set();
     for (const m of messages) {
@@ -36,7 +38,10 @@ export async function run({ db, send, now = new Date(), FieldPath, FieldValue, l
       res.forEach((x, i) => { if (!x.ok && GONE.includes(x.code)) dead.add(tokens[i]); });
       sent += res.filter(x => x.ok).length;
     }
-    await ref.update({ lastSent: date, lastCount: messages.length });
+    const upd = { lastSent: date, lastCount: messages.length };
+    // remember which budget level (90% / 100%) was already announced, so each is sent once a year
+    for (const m of messages) if (m.budgetKey) upd[`budgetSent.${m.lid}`] = m.budgetKey;
+    await ref.update(upd);
     // phones that uninstalled the app or turned notifications off
     for (const t of dead) await ref.update(new FieldPath('tokens', t), FieldValue.delete());
     log(`user ${u.id.slice(0, 6)}…: ${messages.length} notification(s) for ${date} ${hour}:00 (${p.tz}); removed ${dead.size} expired device(s)`);

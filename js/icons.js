@@ -5,6 +5,7 @@ export const ICONS = {
   house: '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
   apartment: '<rect x="4" y="3" width="16" height="18" rx="1"/><path d="M8 7h2M14 7h2M8 11h2M14 11h2M8 15h2M14 15h2M10 21v-3h4v3"/>',
   land: '<path d="M3 20h18M7 20V4M7 4h10l-2.5 3.5L17 11H7"/>',
+  layers: '<path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/>',
   key: '<circle cx="8" cy="15" r="4"/><path d="m11 12 9-9M17 6l3 3M15 8l2 2"/>',
   bank: '<path d="M3 10 12 4l9 6M5 10v8M9.5 10v8M14.5 10v8M19 10v8M3 21h18"/>',
   doc: '<path d="M6 3h9l4 4v14H6zM14 3v5h5M9 13h7M9 17h5"/>',
@@ -146,7 +147,7 @@ export const GROUPS = [
   ['金錢・稅費・保險', ['piggy', 'wallet', 'cash', 'coins', 'dollar', 'card', 'income', 'chartup', 'pie', 'safe', 'receipt', 'calc', 'percent', 'transfer', 'refund', 'stamp', 'scale', 'shield', 'shieldhome']],
   ['公司・工作', ['company', 'shop', 'office', 'factory', 'team', 'laptop', 'printer', 'ads', 'billboard', 'contract', 'mail', 'box', 'globe']],
   ['農場', ['barn', 'wheat', 'tractor', 'tree']],
-  ['其他', ['calendar', 'clock', 'star', 'flag', 'bell', 'pin', 'plusc', 'dots', 'other']],
+  ['其他', ['calendar', 'clock', 'star', 'flag', 'bell', 'pin', 'plusc', 'layers', 'dots', 'other']],
 ];
 
 export const svg = (k, sw = 1.8) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round">${ICONS[ICON_ALIAS[k] || k] || ICONS.other}</svg>`;
