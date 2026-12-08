@@ -14,9 +14,11 @@ export async function run({ db, send, now = new Date(), FieldPath, FieldValue, l
     const ref = u.collection('meta').doc('push'), snap = await ref.get();
     const p = snap.exists ? snap.data() : null;
     const tokens = Object.keys(p?.tokens || {});
-    if (!p?.on || !tokens.length) continue;
+    const who = `user ${u.id.slice(0, 6)}…`;
+    if (!p?.on || !tokens.length) { if (p) log(`${who}: notifications off or no device`); continue; }
     const { date, hour } = localNow(now, p.tz);
-    if (hour !== (p.hour ?? 9) || p.lastSent === date) continue;
+    if (hour !== (p.hour ?? 9)) { log(`${who}: ${tokens.length} device(s), waits for ${p.hour ?? 9}:00 (${p.tz}); now ${hour}:00`); continue; }
+    if (p.lastSent === date) { log(`${who}: already notified today`); continue; }
     const ledgers = await db.collection('ledgers').where(new FieldPath('members', u.id), 'in', ROLES).get();
     const messages = [];
     for (const l of ledgers.docs) {
