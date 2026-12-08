@@ -95,7 +95,7 @@ export async function exportWorkbook(X) {
     const sheetName = `存錢罐-${j.name}`.slice(0, 31).replace(/[\\/?*[\]:]/g, '');
     const w = wb.addWorksheet(sheetName, { views: [{ state: 'frozen', ySplit: 4, showGridLines: false }] });
     const rows = [
-      ...S.moves.filter(m => m.jar === j.id).map(m => ({ d: m.date, lab: m.note || (m.kind === 'in' ? '存入' : '調整'), a: '', i: m.kind === 'in' ? +m.amount : null, o: m.kind === 'in' ? null : +m.amount })),
+      ...S.moves.filter(m => m.jar === j.id).map(m => ({ d: m.date, lab: m.note || (m.xfer ? (m.kind === 'in' ? `從「${X.jarOf(m.peer)?.name || ''}」轉入` : `轉到「${X.jarOf(m.peer)?.name || ''}」`) : (m.kind === 'in' ? '存入' : '調整')), a: '', i: m.kind === 'in' ? +m.amount : null, o: m.kind === 'in' ? null : +m.amount })),
       ...paid.filter(e => e.src === j.id).map(e => ({ d: e.date, lab: e.name || X.subName(e.sub), a: aName(e.asset), i: X.isIn(e) ? +e.amount : null, o: X.isIn(e) ? null : +e.amount })),
     ].sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : (a.i == null) - (b.i == null));
     titleCell(w.getCell('A1'), `${j.name}・存錢罐`);

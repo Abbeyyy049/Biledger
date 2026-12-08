@@ -159,7 +159,9 @@ const SUB_DEF={food:'utensils',grocery:'basket',shopping:'bag',medical:'medical'
   salary:'cash',rentin:'key',interest:'chartup',refund:'refund',gift:'gift',otherin:'plusc',adsin:'billboard',farmin:'wheat',bankfee:'bank',wages:'team',contract:'contract',supplies:'box',ads:'ads',
   equip:'hammer',renovate:'roller',property:'house',gst:'percent',incometax:'doc',landtax:'doc',othertax:'percent'};
 const KCOLOR={ops:'car',taxes:'fee'};
-const catColor=id=>{const k=KCOLOR[id]||id;return ['life','home','util','car','ins','fee','buy','misc','income'].includes(k)?k:'x'};
+// colour keys (--k-<key> in styles.css); a category can pick its own (cat.color)
+const COLORS=['life','red','buy','rose','util','x','income','car','sky','home','indigo','ins','fee','misc'];
+const catColor=id=>{const c=S.cats.find(x=>x.id===id);if(c?.color&&COLORS.includes(c.color))return c.color;const k=KCOLOR[id]||id;return ['life','home','util','car','ins','fee','buy','misc','income'].includes(k)?k:'x'};
 const catDefault=id=>S.cats.find(x=>x.id===id)?.icon||CAT_DEF[id]||'tag';
 const subDefault=(id,sub)=>SUB_DEF[sub]||catDefault(id);
 function catKey(id,sub){const c=S.cats.find(x=>x.id===id),s=sub&&c?.subs.find(x=>x.id===sub);return s?.icon||(sub?subDefault(id,sub):catDefault(id))}
@@ -188,8 +190,10 @@ const net=list=>list.reduce((t,e)=>t+sv(e),0);
 const spent=list=>sum(list.filter(e=>!isIn(e)));
 const earned=list=>sum(list.filter(isIn));
 
+// a transfer between two jars is saved as two moves (out of one, into the other) that share m.xfer
+const moveLabel=m=>m.note||(m.xfer?(m.kind==='in'?`從「${jarOf(m.peer)?.name||'已刪除的罐子'}」轉入`:`轉到「${jarOf(m.peer)?.name||'已刪除的罐子'}」`):(m.kind==='in'?'存入':'調整'));
 function jarLedger(jid){
-  const rows=[...S.moves.filter(m=>m.jar===jid).map(m=>({date:m.date,amount:m.kind==='in'?+m.amount:-m.amount,label:m.note||(m.kind==='in'?'存入':'調整'),mv:m})),
+  const rows=[...S.moves.filter(m=>m.jar===jid).map(m=>({date:m.date,amount:m.kind==='in'?+m.amount:-m.amount,label:moveLabel(m),mv:m})),
     ...paid().filter(e=>e.src===jid).map(e=>({date:e.date,amount:sv(e),label:fullName(e),exp:e}))];
   rows.sort((a,b)=>a.date<b.date?-1:a.date>b.date?1:(b.amount>0)-(a.amount>0));
   let bal=0; rows.forEach(r=>{bal+=r.amount;r.bal=bal}); return rows;
@@ -396,7 +400,7 @@ function jarCard(j,mini){
   return `<section class="card jar ${mini?'mini':''} ${bal<0?'neg':''}">
     <div class="row between"><span class="label">${ICON.jar.replace('<svg','<svg style="width:13px;height:13px;vertical-align:-2px;margin-right:4px"')}${esc(j.name)}・存錢罐</span><button class="btn sm ghost" data-act="openjar" data-id="${j.id}">明細 ›</button></div>
     <div class="bal num">${money(bal)}</div><div class="note">${note}</div>
-    <div class="acts"><button class="btn primary sm" data-act="request" data-eo data-id="${j.id}">匯出明細</button><button class="btn sm" data-act="deposit" data-eo data-id="${j.id}">存入</button></div>
+    <div class="acts"><button class="btn primary sm" data-act="request" data-eo data-id="${j.id}">匯出明細</button><button class="btn sm" data-act="deposit" data-eo data-id="${j.id}">存入</button>${S.jars.length>1?`<button class="btn sm" data-act="xfer" data-eo data-id="${j.id}">互轉</button>`:''}</div>
   </section>`;
 }
 
@@ -424,7 +428,7 @@ function renderHome(){
     :`<div class="card empty">還沒有資產。<br>房子、車子或任何想分開記帳的東西都可以設成資產，這是選填的。<br><button class="btn sm ghost" style="margin-top:8px" data-act="goassets" data-eo>新增資產</button></div>`;
   main.innerHTML=topbar(`${d.getMonth()+1}月${d.getDate()}日 星期${WEEK[d.getDay()]}`,syncLabel(),gearBtn())+`
   <div class="homegrid"><div class="stack">
-    ${pinned.length?`<div class="jarcards">${pinned.map((j,i)=>jarCard(j,i>0)).join('')}</div>`:`<button class="card pad row" data-tab="jar" style="text-align:left"><span class="dot">${ICON.pin}</span><span class="grow small muted">首頁沒有釘選存錢罐。到存錢罐頁面按「釘選到首頁」</span><span class="muted">›</span></button>`}
+    ${pinned.length?`<div class="jarcards">${pinned.map(j=>jarCard(j)).join('')}</div>`:`<button class="card pad row" data-tab="jar" style="text-align:left"><span class="dot">${ICON.pin}</span><span class="grow small muted">首頁沒有釘選存錢罐。到存錢罐頁面按「釘選到首頁」</span><span class="muted">›</span></button>`}
     <div class="tiles">
       ${tile(`${d.getMonth()+1} 月`,mL)}
       ${tile(fyStart()===1?`${y} 年`:fyLabel(fyOf(TODAY)),yL)}
@@ -749,11 +753,11 @@ function renderJar(){
       ${j.desc?`<div class="small muted">${esc(j.desc)}</div>`:''}
       <div class="bal num">${money(bal)}</div>
       <div class="note">${bal<0?`負數代表餘額不足 <b class="num">${money(-bal)}</b>`:`還可以扣 ${money(bal)}`}・低於 <span class="num">${money0(j.alert)}</span> 會提醒你</div>
-      <div class="acts"><button class="btn primary sm" data-act="request" data-eo data-id="${j.id}">匯出明細</button><button class="btn sm" data-act="deposit" data-eo data-id="${j.id}">存入</button><button class="btn sm ghost" data-act="adjust" data-eo data-id="${j.id}">其他調整</button></div>
+      <div class="acts"><button class="btn primary sm" data-act="request" data-eo data-id="${j.id}">匯出明細</button><button class="btn sm" data-act="deposit" data-eo data-id="${j.id}">存入</button>${S.jars.length>1?`<button class="btn sm" data-act="xfer" data-eo data-id="${j.id}">互轉</button>`:''}<button class="btn sm ghost" data-act="adjust" data-eo data-id="${j.id}">其他調整</button></div>
     </section>
     <div class="hint">記開銷時「從哪裡扣」選這個存錢罐，就會自動從這裡扣掉，不用再記第二次。</div>
     <div class="card list">${l.slice().reverse().map(r=>`<button class="item" data-act="${r.exp?'edit':'editmove'}" data-id="${r.exp?r.exp.id:r.mv.id}">
-      <span class="grow"><span class="ell" style="display:block;font-weight:600">${esc(r.exp?title(r.exp):r.label)}${r.exp?.asset?`<span class="muted" style="font-weight:500">・${esc(assetShort(r.exp.asset))}</span>`:''}</span><span class="tiny muted">${slash(r.date)}${r.exp&&shortPeriod(r.exp)?'・用 '+shortPeriod(r.exp):''}${r.amount>0?'・存入':''}</span></span>
+      <span class="grow"><span class="ell" style="display:block;font-weight:600">${esc(r.exp?title(r.exp):r.label)}${r.exp?.asset?`<span class="muted" style="font-weight:500">・${esc(assetShort(r.exp.asset))}</span>`:''}</span><span class="tiny muted">${slash(r.date)}${r.exp&&shortPeriod(r.exp)?'・用 '+shortPeriod(r.exp):''}${r.mv?.xfer?'・互轉':r.amount>0?'・存入':''}</span></span>
       <span style="text-align:right"><span class="amt num" style="display:block;${r.amount>0?'color:var(--accent)':''}">${money(r.amount,true)}</span><span class="tiny num ${r.bal<0?'':'faint'}" style="${r.bal<0?'color:var(--neg)':''}">餘 ${money(r.bal)}</span></span></button>`).join('')||'<div class="empty">還沒有紀錄</div>'}</div>
   </div>`;
 }
@@ -804,6 +808,31 @@ function moveForm(m,kind,jid){
       B.putMove(clean(m)).catch(fail);if(isNew)S.moves.push(m);closeSheet();rerender();toast('已儲存')};
     const del=root.querySelector('#jdel');if(del)del.onclick=()=>confirmIn(root.querySelector('#jdelwrap'),()=>{S.moves=S.moves.filter(x=>x!==m);B.delMove(m.id).catch(fail);closeSheet();rerender();toast('已刪除')});
   },{label:'儲存',id:'jsave'});
+}
+// move money from one jar to another (e.g. Saver → everyday account); not income or spending
+function xferForm(xid,fromJar){
+  const pair=xid?S.moves.filter(m=>m.xfer===xid):[], out0=pair.find(m=>m.kind==='out'), in0=pair.find(m=>m.kind==='in');
+  const isNew=!xid, from=out0?.jar||fromJar||S.jars[0]?.id, to=in0?.jar||S.jars.find(j=>j.id!==from)?.id;
+  const opts=sel=>S.jars.map(j=>`<option value="${j.id}"${j.id===sel?' selected':''}>${esc(j.name)}</option>`).join('');
+  openSheet(isNew?'存錢罐互轉':'編輯互轉',`<div class="form">
+    <div class="fgroup"><div class="amountin"><span>${cur()[1]}</span><input id="xa" type="number" inputmode="decimal" placeholder="${zeroText()}" value="${out0?.amount??''}"></div></div>
+    <div class="fgroup">
+      <div class="f"><label for="xf">從</label><select id="xf" data-title="從哪個存錢罐轉出">${opts(from)}</select></div>
+      <div class="f"><label for="xt">轉到</label><select id="xt" data-title="轉到哪個存錢罐">${opts(to)}</select></div>
+      <div class="f"><label for="xd">日期</label><input id="xd" type="date" value="${out0?.date||TODAY}"></div>
+      <div class="f"><label for="xn">說明</label><input id="xn" type="text" value="${esc(out0?.note||'')}" placeholder="選填，例如：每月轉生活費"></div></div>
+    <div class="hint">互轉只是把錢從一個罐子搬到另一個，不算收入也不算支出，總額不變。</div>
+    ${isNew?'':'<div id="xdelwrap"><button class="btn danger" style="width:100%" id="xdel">刪除這筆互轉</button></div>'}</div>`,root=>{
+    const $=q=>root.querySelector(q);
+    $('#xsave').onclick=()=>{const a=+$('#xa').value,f=$('#xf').value,t=$('#xt').value;
+      if(!(a>0)){toast('請輸入金額');return} if(f===t){toast('「從」和「轉到」要選不同的存錢罐');return}
+      const id=xid||uid('x'),date=$('#xd').value||TODAY,note=$('#xn').value.trim();
+      const o=out0||{id:uid('m')},i=in0||{id:uid('m')};
+      Object.assign(o,{xfer:id,kind:'out',jar:f,peer:t,amount:a,date,note});Object.assign(i,{xfer:id,kind:'in',jar:t,peer:f,amount:a,date,note});
+      if(!out0)S.moves.push(o);if(!in0)S.moves.push(i);
+      B.putMove(clean(o)).catch(fail);B.putMove(clean(i)).catch(fail);closeSheet();rerender();toast('已儲存')};
+    const del=$('#xdel');if(del)del.onclick=()=>confirmIn($('#xdelwrap'),()=>{S.moves=S.moves.filter(m=>m.xfer!==xid);pair.forEach(m=>B.delMove(m.id).catch(fail));closeSheet();rerender();toast('已刪除')});
+  },{label:'儲存',id:'xsave'});
 }
 function jarForm(j){
   const isNew=!j; j=j||{id:uid('jar'),name:'',desc:'',alert:500,pin:false};
@@ -1058,8 +1087,8 @@ document.addEventListener('click',ev=>{
     pickall:()=>{filtered().forEach(e=>F.sel.add(e.id));rerender()},
     pickclear:()=>{F.sel.clear();rerender()},
     assetlist:()=>{F.asset=id;F.cat='all';F.period='year';F.q='';go('list')},
-    request:()=>requestSheet(id||curJar), deposit:()=>moveForm(null,'in',id||curJar), adjust:()=>moveForm(null,'out',id||curJar),
-    editmove:()=>canEdit()&&moveForm(S.moves.find(m=>m.id===id)),
+    request:()=>requestSheet(id||curJar), deposit:()=>moveForm(null,'in',id||curJar), xfer:()=>xferForm(null,id||curJar), adjust:()=>moveForm(null,'out',id||curJar),
+    editmove:()=>{if(!canEdit())return;const m=S.moves.find(x=>x.id===id);m?.xfer?xferForm(m.xfer):moveForm(m)},
     openjar:()=>{curJar=id;go('jar')}, pickjar:()=>{curJar=id;renderJar()},
     newjar:()=>jarForm(), editjar:()=>jarForm(jarOf(id)),
     pinjar:()=>{const j=jarOf(id);j.pin=!j.pin;saveCfg();renderJar();toast(j.pin?'已釘選到首頁':'已從首頁移除')},
@@ -1207,22 +1236,33 @@ function folderForm(f){
   },{label:isNew?'新增':'儲存',id:'fsave'});
 }
 function catForm(c){
-  const isNew=!c;let kind=c?.kind==='in'?'in':'out',icon=c?.icon||null;
+  const isNew=!c;let kind=c?.kind==='in'?'in':'out',icon=c?.icon||null,color=c?.color||null;
   const used=isNew?0:S.expenses.filter(e=>catOf(e.sub)?.id===c.id).length;
-  const def=()=>(c&&CAT_DEF[c.id])||(kind==='in'?'income':'tag'),color=()=>c?catColor(c.id):kind==='in'?'income':'x';
-  const face=()=>`${badge(icon||def(),color(),true)}<span>換圖示</span>${CHEV}`;
+  const def=()=>(c&&CAT_DEF[c.id])||(kind==='in'?'income':'tag');
+  const baseColor=()=>{if(!c)return kind==='in'?'income':'x';const k=KCOLOR[c.id]||c.id;return ['life','home','util','car','ins','fee','buy','misc','income'].includes(k)?k:'x'};
+  const col=()=>color||baseColor();
+  const face=()=>`${badge(icon||def(),col(),true)}<span>換圖示</span>${CHEV}`;
+  const others=isNew?[]:S.cats.filter(x=>x!==c&&(x.kind==='in')===(c.kind==='in'));
   openSheet(isNew?'新增大類':'編輯大類',`<div class="form"><div class="fgroup">
     <div class="f"><label>圖示</label><button type="button" class="fsel" id="cicon">${face()}</button></div>
+    <div class="f col"><label>顏色</label><div class="swatches" id="ccol">${COLORS.map(k=>`<button type="button" class="sw" data-col="${k}" style="--k:var(--k-${k})" aria-pressed="${col()===k}" aria-label="顏色 ${k}"></button>`).join('')}</div></div>
     <div class="f"><label for="cname">名稱</label><input id="cname" type="text" value="${esc(c?.name||'')}" placeholder="例如：寵物、旅行、兼職收入"></div>
     <div class="f"><label>類型</label><div class="seg" style="margin-left:auto">${[['out','支出'],['in','收入']].map(([k,l])=>`<button type="button" data-ck="${k}" aria-pressed="${kind===k}">${l}</button>`).join('')}</div></div></div>
     ${used?`<div class="hint">這個大類有 ${used} 筆紀錄。改成${kind==='in'?'支出':'收入'}的話，這些紀錄也會一起變成${kind==='in'?'支出':'收入'}。</div>`:''}
     ${c?.subs.length>1?'<button class="btn ghost" id="csort">調整小類順序</button>':''}
-    ${isNew?'':c.subs.length?`<div class="hint">這個大類裡還有 ${c.subs.length} 個小類，先把小類刪除或搬到別的大類，才能刪除這個大類。</div>`:'<button class="btn danger" id="cdel">刪除這個大類</button>'}</div>`,root=>{
+    ${others.length&&c.subs.length?`<div class="fgroup"><div class="f"><label for="cmto">合併到</label><select id="cmto" data-title="併進哪個大類">${others.map(x=>`<option value="${x.id}" data-cat="${x.id}">${esc(x.name)}</option>`).join('')}</select></div></div>
+    <button class="btn ghost" id="cmerge">把 ${c.subs.length} 個小類併進去，並移除「${esc(c.name)}」</button>
+    <div class="hint">紀錄和固定帳單都會保留，只是改成屬於另一個大類。按錯可以馬上復原。</div>`:''}
+    ${isNew?'':c.subs.length?`<div class="hint">這個大類裡還有 ${c.subs.length} 個小類，先把小類刪除、搬到別的大類，或用上面的「合併」，才能刪除這個大類。</div>`:'<button class="btn danger" id="cdel">刪除這個大類</button>'}</div>`,root=>{
     const $=q=>root.querySelector(q);
-    root.querySelectorAll('[data-ck]').forEach(b=>b.onclick=()=>{kind=b.dataset.ck;root.querySelectorAll('[data-ck]').forEach(x=>x.setAttribute('aria-pressed',x===b));$('#cicon').innerHTML=face()});
-    $('#cicon').onclick=()=>iconPicker(icon,k=>{icon=k;$('#cicon').innerHTML=face()},{color:color(),def:def()});
+    root.querySelectorAll('[data-ck]').forEach(b=>b.onclick=()=>{kind=b.dataset.ck;root.querySelectorAll('[data-ck]').forEach(x=>x.setAttribute('aria-pressed',x===b));paint()});
+    const paint=()=>{$('#cicon').innerHTML=face();root.querySelectorAll('[data-col]').forEach(x=>x.setAttribute('aria-pressed',x.dataset.col===col()))};
+    root.querySelectorAll('[data-col]').forEach(b=>b.onclick=()=>{color=b.dataset.col===baseColor()?null:b.dataset.col;paint()});
+    $('#cicon').onclick=()=>iconPicker(icon,k=>{icon=k;paint()},{color:col(),def:def()});
+    if($('#cmerge'))$('#cmerge').onclick=()=>{const to=S.cats.find(x=>x.id===$('#cmto').value);if(!to)return;closeSheet();
+      withUndo(`已把「${c.name}」的 ${c.subs.length} 個小類併進「${to.name}」`,()=>{to.subs.push(...c.subs);S.cats=S.cats.filter(x=>x!==c)})};
     $('#csave').onclick=()=>{const name=$('#cname').value.trim();if(!name){toast('請輸入名稱');return}
-      if(isNew)S.cats.push({id:uid('c'),name,subs:[],...(kind==='in'?{kind:'in'}:{}),...(icon?{icon}:{})});else{c.name=name;if(kind==='in')c.kind='in';else delete c.kind;if(icon)c.icon=icon;else delete c.icon}saveCfg();closeSheet();renderSetup();toast(isNew?'已新增':'已更新')};
+      if(isNew)S.cats.push({id:uid('c'),name,subs:[],...(kind==='in'?{kind:'in'}:{}),...(icon?{icon}:{}),...(color?{color}:{})});else{c.name=name;if(kind==='in')c.kind='in';else delete c.kind;if(icon)c.icon=icon;else delete c.icon;if(color)c.color=color;else delete c.color}saveCfg();closeSheet();renderSetup();toast(isNew?'已新增':'已更新')};
     if($('#csort'))$('#csort').onclick=()=>reorderSheet(`調整「${c.name}」的小類順序`,c.subs.map(x=>({id:x.id,label:x.name,icon:catIcon(c.id,true,x.id)})),ids=>{c.subs=ids.map(i=>c.subs.find(x=>x.id===i))});
     if($('#cdel'))$('#cdel').onclick=()=>{closeSheet();withUndo(`已刪除大類「${c.name}」`,()=>{S.cats=S.cats.filter(x=>x!==c)})};
   },{label:isNew?'新增':'儲存',id:'csave'});
