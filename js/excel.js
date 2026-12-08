@@ -28,216 +28,297 @@ const txt = c => String(val(c) ?? '').trim();
 const r2 = n => Math.round(n * 100) / 100;
 const q = t => String(t).replace(/"/g, '""');
 
+/* ---------- one look for every sheet ---------- */
+const C = { head: 'FF1D6A50', headInk: 'FFFFFFFF', band: 'FFF4F8F5', line: 'FFDCE4DE', total: 'FFE4EFE8', ink: 'FF1F2A24', muted: 'FF6B7570', section: 'FF1D6A50' };
+const fill = argb => ({ type: 'pattern', pattern: 'solid', fgColor: { argb } });
+const font = (o = {}) => ({ name: FONT, size: o.size || 10.5, bold: !!o.bold, italic: !!o.italic, color: { argb: o.color || C.ink } });
+const thin = { style: 'thin', color: { argb: C.line } };
+// keep these for exportMonthReport
 function header(ws, row, cols) {
   cols.forEach(([h, w], i) => {
     const c = ws.getCell(row, i + 1);
-    c.value = h; c.font = { name: FONT, bold: true, color: { argb: 'FFFFFFFF' } };
-    c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: GREEN } };
+    c.value = h; c.font = font({ bold: true, color: C.headInk }); c.fill = fill(C.head);
     c.alignment = { vertical: 'middle', horizontal: i ? 'center' : 'left' };
     ws.getColumn(i + 1).width = w;
   });
   ws.getRow(row).height = 22;
 }
 const cellStyle = (c, fmt, opts = {}) => {
-  c.font = { name: FONT, size: 11, bold: !!opts.bold };
-  c.border = { bottom: { style: 'thin', color: { argb: LINE } } };
+  c.font = font({ bold: opts.bold });
+  c.border = { bottom: thin };
   if (fmt) c.numFmt = fmt;
   if (opts.center) c.alignment = { horizontal: 'center' };
-  if (opts.soft) c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: SOFT } };
+  if (opts.soft) c.fill = fill(C.total);
 };
-const titleCell = (c, text) => { c.value = text; c.font = { name: FONT, size: 14, bold: true }; };
-const note = (c, text) => { c.value = text; c.font = { name: FONT, size: 10, color: { argb: 'FF6B7570' } }; };
+const titleCell = (c, text) => { c.value = text; c.font = font({ size: 16, bold: true }); };
+const note = (c, text) => { c.value = text; c.font = font({ size: 9.5, color: C.muted }); };
+
+// a new sheet with a title, a grey line under it, print setup (A4, fit to width, page numbers)
+function newSheet(wb, name, { title, sub, landscape, freeze, ledger }) {
+  const ws = wb.addWorksheet(name, {
+    views: [{ showGridLines: false, ...(freeze ? { state: 'frozen', ySplit: freeze.y || 0, xSplit: freeze.x || 0 } : {}) }],
+    pageSetup: { paperSize: 9, orientation: landscape ? 'landscape' : 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 0, margins: { left: 0.5, right: 0.5, top: 0.6, bottom: 0.6, header: 0.3, footer: 0.3 } },
+    headerFooter: { oddFooter: `&L&8${ledger}・${name}&R&8第 &P 頁，共 &N 頁` },
+  });
+  ws.getCell('A1').value = title; ws.getCell('A1').font = font({ size: 16, bold: true });
+  ws.getRow(1).height = 26;
+  if (sub) { ws.getCell('A2').value = sub; ws.getCell('A2').font = font({ size: 9.5, color: C.muted }); }
+  return ws;
+}
+// section heading inside a sheet
+function section(ws, row, text, hint) {
+  const c = ws.getCell(row, 1); c.value = text; c.font = font({ size: 12, bold: true, color: C.section });
+  if (hint) { const h = ws.getCell(row + 1, 1); h.value = hint; h.font = font({ size: 9.5, color: C.muted }); }
+  ws.getRow(row).height = 20;
+}
+// header row of a table: cols = [{h, w, align}]
+function headRow(ws, row, cols, startCol = 1) {
+  cols.forEach((col, i) => {
+    const c = ws.getCell(row, startCol + i);
+    c.value = col.h; c.font = font({ bold: true, color: C.headInk }); c.fill = fill(C.head);
+    c.alignment = { vertical: 'middle', horizontal: col.align || (col.fmt === 'money' || col.fmt === 'pct' ? 'right' : col.fmt === 'date' ? 'center' : 'left'), wrapText: true };
+    if (col.w) ws.getColumn(startCol + i).width = Math.max(ws.getColumn(startCol + i).width || 0, col.w);
+  });
+  ws.getRow(row).height = 22;
+}
+// one body row; v = plain values or {formula, result}; banded every other row
+function bodyRow(ws, row, cols, vals, k, fmts, startCol = 1, opts = {}) {
+  vals.forEach((v, i) => {
+    const c = ws.getCell(row, startCol + i), col = cols[i] || {};
+    c.value = v === '' ? null : v ?? null;
+    c.font = font({ bold: opts.bold || col.bold, color: col.muted ? C.muted : undefined });
+    c.border = { bottom: thin };
+    if (opts.total) { c.fill = fill(C.total); c.border = { top: { style: 'thin', color: { argb: C.head } }, bottom: { style: 'double', color: { argb: C.head } } }; c.font = font({ bold: true }); }
+    else if (k % 2) c.fill = fill(C.band);
+    const f = fmts[col.fmt]; if (f) c.numFmt = f;
+    c.alignment = { vertical: 'top', horizontal: col.align || (col.fmt === 'date' ? 'center' : undefined), wrapText: !!col.wrap, indent: opts.indent && i === 0 ? 1 : 0 };
+  });
+}
 
 export async function exportWorkbook(X) {
   const ExcelJS = await lib();
-  const { S, CYC, NONE, NONE_LABEL } = X;
-  const [, sym, dp] = X.cur, num = `"${sym}"#,##0${dp ? '.' + '0'.repeat(dp) : ''}`, MONEY = `${num};-${num};"-"`;
-  const BUY = X.buyName;
-  const wb = new ExcelJS.Workbook();
-  wb.creator = 'Biledger';
-  const aName = id => id ? X.assetOf(id).name : null;
-  const cName = sub => X.catOf(sub)?.name || '';
-  const src = e => e.src === NONE ? NONE_LABEL : (X.jarOf(e.src)?.name || NONE_LABEL);
-  const paid = S.expenses.filter(e => e.status === 'paid');
+  const { S, NONE, NONE_LABEL } = X;
+  const [, , dp] = X.cur, n0 = `#,##0${dp ? '.' + '0'.repeat(dp) : ''}`;
+  const FMT = { money: `${n0};[Red]-${n0};"–"`, date: DATE, pct: '0%;-0%;"–"' };
+  const BUY = X.buyName, ledger = X.ledgerName || 'Biledger', curCode = X.currencyCode || '';
+  const today = new Date().toISOString().slice(0, 10).replace(/-/g, '/');
+  const wb = new ExcelJS.Workbook(); wb.creator = 'Biledger'; wb.created = new Date();
 
   const fs = +X.fyStart || 1, fyOf = d => (+d.slice(5, 7) >= fs ? +d.slice(0, 4) : +d.slice(0, 4) - 1);
   const fyName = fy => fs === 1 ? `${fy} 年` : `${fy}–${String(fy + 1).slice(2)} 財年`;
-  const ds = S.expenses.map(e => e.date).sort();
-  const years = [...new Set(ds.map(fyOf))].sort().reverse();
+  const fyRange = fy => fs === 1 ? `${fy}/01/01 – ${fy}/12/31` : `${fy}/${String(fs).padStart(2, '0')}/01 – ${fy + 1}/${String(fs - 1).padStart(2, '0')}/${new Date(Date.UTC(fy + 1, fs - 1, 0)).getUTCDate()}`;
+  const paid = S.expenses.filter(e => e.status === 'paid');
+  const years = [...new Set(paid.map(e => fyOf(e.date)))].sort().reverse();
   const L = n => { let t = ''; for (n += 1; n > 0; n = Math.floor((n - 1) / 26)) t = String.fromCharCode(65 + (n - 1) % 26) + t; return t; }; // 0 -> A
-  const ov = wb.addWorksheet('總覽', { views: [{ showGridLines: false }] });
+  const cName = sub => X.catOf(sub)?.name || '';
+  const isBuy = e => cName(e.sub) === BUY;
+  const sumOf = list => r2(list.reduce((t, e) => t + +e.amount, 0));
+  const inc = list => sumOf(list.filter(X.isIn)), out = list => sumOf(list.filter(e => !X.isIn(e)));
+  // short, unique asset names for columns (nickname for places)
+  const aLabel = {}; { const seen = {}; S.assets.forEach(a => { const s = X.assetShort(a.id); seen[s] = (seen[s] || 0) + 1; });
+    S.assets.forEach(a => { const s = X.assetShort(a.id); aLabel[a.id] = seen[s] > 1 ? a.name : s; }); }
+  const aName = id => id ? (aLabel[id] || X.assetOf(id).name) : '';
+  const jarName = e => e.src === NONE ? '' : (X.jarOf(e.src)?.name || '');
+  const subLine = (extra = '') => `${ledger}・金額單位 ${curCode}・${fs === 1 ? '年度從 1 月開始' : `財年從 ${fs} 月 1 日開始`}・匯出日期 ${today}${extra}`;
 
-  /* 收支明細: one row per record, income and spending in separate columns */
-  const ws = wb.addWorksheet('收支明細', { views: [{ state: 'frozen', xSplit: 1, ySplit: 2, showGridLines: false }] });
-  const cols = [['日期', 12], ['資產', 24], ['大類', 11], ['類別', 14], ['名稱', 22], ['收入', 13], ['支出', 13], ['使用期間（起）', 15], ['使用期間（迄）', 15], ['預付/後付', 10], ['存錢罐', 10], ['付款方式', 20], ['週期', 8], ['狀態', 8], ['備註', 40]];
-  const ex = [...S.expenses].sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : 0);
-  const first = 3, last = 2 + Math.max(ex.length, 1);
-  const incAll = r2(ex.filter(X.isIn).reduce((t, e) => t + +e.amount, 0)), outAll = r2(ex.filter(e => !X.isIn(e)).reduce((t, e) => t + +e.amount, 0));
-  ws.getCell('A1').value = '篩選後合計'; ws.getCell('A1').font = { name: FONT, bold: true };
-  [['F1', `SUBTOTAL(109,F${first}:F${last})`, incAll], ['G1', `SUBTOTAL(109,G${first}:G${last})`, outAll], ['I1', 'F1-G1', r2(incAll - outAll)]].forEach(([a, f, v]) => { const c = ws.getCell(a); c.value = { formula: f, result: v }; c.font = { name: FONT, bold: true }; c.numFmt = MONEY; });
-  ws.getCell('H1').value = '淨額（收入−支出）'; ws.getCell('H1').font = { name: FONT, bold: true }; ws.getCell('H1').alignment = { horizontal: 'right' };
-  note(ws.getCell('J1'), '用表頭的 ▼ 篩選，上面的合計會跟著變');
-  header(ws, 2, cols);
+  const ov = newSheet(wb, '總覽', { title: `${ledger}・財務報表`, sub: subLine(), ledger });
+
+  /* ---------- 收支明細 ---------- */
+  const hasPeriod = S.expenses.some(e => e.ps && e.pe), hasRcpt = S.expenses.some(e => e.receipt), fields = (S.fields || []).filter(f => S.expenses.some(e => e.extra?.[f]));
+  const DC = [{ h: '日期', w: 11.5, fmt: 'date' }, { h: '收支', w: 6, align: 'center' }, { h: '大類', w: 11 }, { h: '類別', w: 15 }, { h: '說明', w: 22, wrap: true }, { h: '資產', w: 14 },
+    { h: '收入', w: 12.5, fmt: 'money' }, { h: '支出', w: 12.5, fmt: 'money' }, { h: '存錢罐', w: 11, align: 'center' }, { h: '狀態', w: 6.5, align: 'center' }, { h: '備註', w: 30, wrap: true },
+    ...(hasPeriod ? [{ h: '使用期間', w: 21, align: 'center' }] : []), ...fields.map(f => ({ h: f, w: 14 })), ...(hasRcpt ? [{ h: '收據', w: 6, align: 'center' }] : [])];
+  const ws = newSheet(wb, '收支明細', { title: '收支明細', sub: subLine('・依日期排列・用表頭的 ▼ 可以篩選，第 3 列的合計會跟著變'), landscape: true, freeze: { y: 4, x: 1 }, ledger });
+  const ex = [...S.expenses].sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
+  const first = 5, last = 4 + Math.max(ex.length, 1);
+  headRow(ws, 4, DC);
   ex.forEach((e, i) => {
-    const r = first + i, inc = X.isIn(e);
-    const v = [utc(e.date), aName(e.asset), cName(e.sub), X.subName(e.sub), e.name || X.subName(e.sub), inc ? +e.amount : null, inc ? null : +e.amount,
-      e.ps ? utc(e.ps) : null, e.pe ? utc(e.pe) : null, X.timing(e), src(e), e.method || '', CYC[e.cycle]?.[0] || '', e.status === 'paid' ? '已付' : '待繳', e.note || ''];
-    v.forEach((x, j) => { const c = ws.getCell(r, j + 1); c.value = x; cellStyle(c, [0, 7, 8].includes(j) ? DATE : (j === 5 || j === 6) ? MONEY : null, { center: [0, 7, 8, 9, 10, 12, 13].includes(j) }); });
+    const income = X.isIn(e), per = e.ps && e.pe ? `${e.ps.replace(/-/g, '/')} – ${e.pe.slice(5).replace('-', '/')}` : '';
+    bodyRow(ws, first + i, DC, [utc(e.date), income ? '收入' : '支出', cName(e.sub), X.subName(e.sub), e.name || '', aName(e.asset), income ? +e.amount : null, income ? null : +e.amount,
+      jarName(e), e.status === 'paid' ? '已付' : '待繳', e.note || '', ...(hasPeriod ? [per] : []), ...fields.map(f => e.extra?.[f] || ''), ...(hasRcpt ? [e.receipt ? '有' : ''] : [])], i, FMT);
   });
-  ws.autoFilter = { from: { row: 2, column: 1 }, to: { row: last, column: cols.length } };
-  const R = c => `收支明細!$${c}$${first}:$${c}$${last}`;
-  const INC = R('F'), OUT = R('G'), DT = R('A'), AS = R('B'), CAT = R('C'), CYCR = R('M'), ST = R('N');
-  const paidIn = (list) => r2(list.filter(X.isIn).reduce((t, e) => t + +e.amount, 0)), paidOut = (list) => r2(list.filter(e => !X.isIn(e)).reduce((t, e) => t + +e.amount, 0));
+  ws.getCell('F3').value = '篩選後合計'; ws.getRow(3).height = 20; ws.getCell('F3').font = font({ bold: true }); ws.getCell('F3').alignment = { horizontal: 'right' };
+  [['G3', `SUBTOTAL(109,G${first}:G${last})`, inc(ex)], ['H3', `SUBTOTAL(109,H${first}:H${last})`, out(ex)]].forEach(([a, f, v]) => { const c = ws.getCell(a); c.value = { formula: f, result: v }; c.font = font({ bold: true }); c.numFmt = FMT.money; c.border = { bottom: { style: 'thin', color: { argb: C.head } } }; });
+  ws.mergeCells('I3:J3'); const nI = ws.getCell('I3'); nI.value = { formula: 'G3-H3', result: r2(inc(ex) - out(ex)) }; nI.numFmt = `"淨額 "${FMT.money}`; nI.font = font({ bold: true }); nI.alignment = { horizontal: 'center' };
+  ws.autoFilter = { from: { row: 4, column: 1 }, to: { row: last, column: DC.length } };
+  ws.pageSetup.printTitlesRow = '4:4';
+  const R = c => `'收支明細'!$${c}$${first}:$${c}$${last}`;
+  const DT = R('A'), CAT = R('C'), AS = R('F'), INC = R('G'), OUT = R('H'), ST = R('J');
+  const inFy = (yy, m0 = 0, m1 = 12) => { const a = new Date(Date.UTC(yy, fs - 1 + m0, 1)), b = new Date(Date.UTC(yy, fs - 1 + m1, 1));
+    return `${DT},">="&DATE(${a.getUTCFullYear()},${a.getUTCMonth() + 1},1),${DT},"<"&DATE(${b.getUTCFullYear()},${b.getUTCMonth() + 1},1),${ST},"已付"`; };
+  const monthKey = (yy, m) => { const d = new Date(Date.UTC(yy, fs - 1 + m, 1)); return d.toISOString().slice(0, 7); };
 
-  /* 存錢罐 */
+  /* ---------- 月度損益: one block per year, months across ---------- */
+  const incCats = S.cats.filter(c => c.kind === 'in'), outCats = S.cats.filter(c => c.kind !== 'in' && c.name !== BUY);
+  const pl = newSheet(wb, '月度損益', { title: '月度損益表', sub: subLine(`・只算已付・${BUY}另外列出，不算在支出合計裡`), landscape: true, freeze: { x: 1 }, ledger });
+  pl.getColumn(1).width = 20;
+  let row = 4;
+  for (const yy of years) {
+    const inY = paid.filter(e => fyOf(e.date) === yy);
+    if (yy !== years[0]) pl.getRow(row - 1).addPageBreak();
+    section(pl, row, `${fyName(yy)}`, fyRange(yy)); row += 2;
+    const cols = [{ h: '項目', w: 20 }, ...Array.from({ length: 12 }, (_, m) => { const k = monthKey(yy, m); return { h: `${+k.slice(5)}月`, w: 10.5, fmt: 'money' }; }), { h: '全年合計', w: 13, fmt: 'money', bold: true }];
+    headRow(pl, row, cols); row++;
+    const line = (label, list, catName, colKey, k, opts = {}) => {
+      const vals = [label, ...Array.from({ length: 12 }, (_, m) => { const mk = monthKey(yy, m), v = sumOf(list.filter(e => e.date.startsWith(mk)));
+        return { formula: `SUMIFS(${colKey},${inFy(yy, m, m + 1)}${catName ? `,${CAT},"${q(catName)}"` : ''})`, result: v }; }),
+        { formula: `SUM(B${row}:M${row})`, result: sumOf(list) }];
+      bodyRow(pl, row, cols, vals, k, FMT, 1, opts); return row++;
+    };
+    const sumLine = (label, rows, k, opts) => { const vals = [label, ...Array.from({ length: 13 }, (_, m) => { const col = L(m + 1);
+      return { formula: rows.length ? rows.map(r => `${col}${r}`).join('+') : '0', result: 0 }; })];
+      // results: recompute from the rows' cached values
+      vals.slice(1).forEach((v, m) => { v.result = r2(rows.reduce((t, r) => t + (pl.getCell(r, m + 2).value?.result || 0), 0)); });
+      bodyRow(pl, row, cols, vals, k, FMT, 1, opts); return row++; };
+    // categories with nothing this year are left out
+    const incRows = incCats.filter(c => inY.some(e => cName(e.sub) === c.name)).map((c, i) => line(c.name, inY.filter(e => cName(e.sub) === c.name), c.name, INC, i, { indent: true }));
+    const tIn = sumLine('收入合計', incRows, 0, { total: true }); row++;
+    const outRows = outCats.filter(c => inY.some(e => cName(e.sub) === c.name && !X.isIn(e))).map((c, i) => line(c.name, inY.filter(e => cName(e.sub) === c.name && !X.isIn(e)), c.name, OUT, i, { indent: true }));
+    const tOut = sumLine('支出合計', outRows, 0, { total: true }); row++;
+    const netVals = ['淨額（收入 − 支出）', ...Array.from({ length: 13 }, (_, m) => { const col = L(m + 1);
+      return { formula: `${col}${tIn}-${col}${tOut}`, result: r2((pl.getCell(tIn, m + 2).value?.result || 0) - (pl.getCell(tOut, m + 2).value?.result || 0)) }; })];
+    bodyRow(pl, row, cols, netVals, 0, FMT, 1, { total: true }); row += 2;
+    if (inY.some(isBuy)) { line(`${BUY}（資本支出）`, inY.filter(isBuy), BUY, OUT, 1); row++; }
+    row += 1;
+  }
+  if (!years.length) note(pl.getCell(4, 1), '還沒有已付的紀錄');
+
+  /* ---------- 年度類別: every sub-category per year ---------- */
+  const yc = newSheet(wb, '年度類別', { title: '年度類別統計', sub: subLine('・只算已付・最新的年度在左邊'), freeze: { y: 4, x: 2 }, ledger });
+  const ycCols = [{ h: '大類', w: 12 }, { h: '類別', w: 18 }, ...years.map(yy => ({ h: fyName(yy), w: 14, fmt: 'money' }))];
+  headRow(yc, 4, ycCols);
+  row = 5;
+  const catBlock = (cats, income) => {
+    cats.forEach(c => {
+      const subs = c.subs.filter(s => paid.some(e => e.sub === s.id)); if (!subs.length) return;
+      const start = row;
+      subs.forEach((s, i) => { bodyRow(yc, row, ycCols, [i ? '' : c.name, s.name, ...years.map(yy => sumOf(paid.filter(e => e.sub === s.id && fyOf(e.date) === yy)))], i, FMT); yc.getCell(row, 1).font = font({ bold: true }); row++; });
+      bodyRow(yc, row, ycCols, ['', `${c.name}小計`, ...years.map((yy, j) => ({ formula: `SUM(${L(j + 2)}${start}:${L(j + 2)}${row - 1})`, result: sumOf(paid.filter(e => cName(e.sub) === c.name && fyOf(e.date) === yy)) }))], 0, FMT, 1, { total: true }); row += 2;
+    });
+  };
+  section(yc, row, '收入'); row++; catBlock(incCats, true);
+  section(yc, row, '支出'); row++; catBlock(S.cats.filter(c => c.kind !== 'in'), false);
+
+  /* ---------- 資產收支 ---------- */
+  const assets = [...S.assets.filter(a => paid.some(e => e.asset === a.id)), ...(paid.some(e => !e.asset) ? [{ id: '', name: '未指定資產' }] : [])];
+  const ac = newSheet(wb, '資產收支', { title: '各資產收支', sub: subLine('・只算已付・支出不含' + BUY), ledger });
+  const acCols = [{ h: '資產', w: 30, wrap: true }, { h: '收入', w: 14, fmt: 'money' }, { h: '支出', w: 14, fmt: 'money' }, { h: '淨額', w: 14, fmt: 'money', bold: true }, { h: BUY, w: 14, fmt: 'money' }];
+  row = 4;
+  for (const yy of years) {
+    if (yy !== years[0]) ac.getRow(row - 1).addPageBreak();
+    section(ac, row, fyName(yy), fyRange(yy)); row += 2; headRow(ac, row, acCols); row++; const st = row;
+    assets.forEach((a, i) => {
+      const crit = `${inFy(yy)},${AS},"${a.id ? q(aName(a.id)) : '='}"`, mine = paid.filter(e => fyOf(e.date) === yy && (e.asset || '') === a.id);
+      bodyRow(ac, row, acCols, [a.id ? (aName(a.id) !== a.name ? `${aName(a.id)}（${a.name}）` : a.name) : a.name,
+        { formula: `SUMIFS(${INC},${crit})`, result: inc(mine) }, { formula: `SUMIFS(${OUT},${crit},${CAT},"<>${q(BUY)}")`, result: out(mine.filter(e => !isBuy(e))) },
+        { formula: `B${row}-C${row}`, result: r2(inc(mine) - out(mine.filter(e => !isBuy(e)))) }, { formula: `SUMIFS(${OUT},${crit},${CAT},"${q(BUY)}")`, result: out(mine.filter(isBuy)) }], i, FMT); row++;
+    });
+    const all = paid.filter(e => fyOf(e.date) === yy);
+    bodyRow(ac, row, acCols, ['合計', ...['B', 'C', 'D', 'E'].map((col, j) => ({ formula: `SUM(${col}${st}:${col}${row - 1})`, result: [inc(all), out(all.filter(e => !isBuy(e))), r2(inc(all) - out(all.filter(e => !isBuy(e)))), out(all.filter(isBuy))][j] }))], 0, FMT, 1, { total: true });
+    row += 3;
+  }
+
+  /* ---------- 存錢罐: one sheet each ---------- */
   const jarRows = [];
   for (const j of S.jars) {
-    const sheetName = `存錢罐-${j.name}`.slice(0, 31).replace(/[\\/?*[\]:]/g, '');
-    const w = wb.addWorksheet(sheetName, { views: [{ state: 'frozen', ySplit: 4, showGridLines: false }] });
+    const name = `存錢罐-${j.name}`.slice(0, 31).replace(/[\\/?*[\]:]/g, '');
+    const w = newSheet(wb, name, { title: `存錢罐：${j.name}`, sub: `${j.desc ? j.desc + '・' : ''}${subLine('・負數代表餘額不足')}`, freeze: { y: 7 }, ledger });
     const rows = [
-      ...S.moves.filter(m => m.jar === j.id).map(m => ({ d: m.date, lab: m.note || (m.xfer ? (m.kind === 'in' ? `從「${X.jarOf(m.peer)?.name || ''}」轉入` : `轉到「${X.jarOf(m.peer)?.name || ''}」`) : (m.kind === 'in' ? '存入' : '調整')), a: '', i: m.kind === 'in' ? +m.amount : null, o: m.kind === 'in' ? null : +m.amount })),
+      ...S.moves.filter(m => m.jar === j.id).map(m => ({ d: m.date, lab: X.moveLabel(m), a: '', i: m.kind === 'in' ? +m.amount : null, o: m.kind === 'in' ? null : +m.amount })),
       ...paid.filter(e => e.src === j.id).map(e => ({ d: e.date, lab: e.name || X.subName(e.sub), a: aName(e.asset), i: X.isIn(e) ? +e.amount : null, o: X.isIn(e) ? null : +e.amount })),
     ].sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : (a.i == null) - (b.i == null));
-    titleCell(w.getCell('A1'), `${j.name}・存錢罐`);
-    note(w.getCell('A2'), j.desc || '');
-    w.getCell('D1').value = '目前餘額'; w.getCell('D1').font = { name: FONT, bold: true }; w.getCell('D1').alignment = { horizontal: 'right' };
-    note(w.getCell('E2'), '負數代表餘額不足');
-    header(w, 4, [['日期', 12], ['說明', 28], ['資產', 24], ['存入', 13], ['扣除', 13], ['餘額', 14]]);
+    const cols = [{ h: '日期', w: 11.5, fmt: 'date' }, { h: '說明', w: 30, wrap: true }, { h: '資產', w: 16 }, { h: '存入', w: 13, fmt: 'money' }, { h: '扣除', w: 13, fmt: 'money' }, { h: '餘額', w: 14, fmt: 'money', bold: true }];
+    headRow(w, 7, cols);
     let bal = 0;
-    rows.forEach((x, k) => {
-      const r = 5 + k;
-      [utc(x.d), x.lab, x.a, x.i, x.o].forEach((v, c) => { const cell = w.getCell(r, c + 1); cell.value = v; cellStyle(cell, c === 0 ? DATE : c > 2 ? MONEY : null, { center: c === 0 }); });
-      bal = r2(bal + (x.i || 0) - (x.o || 0));
-      const b = w.getCell(r, 6); b.value = { formula: k ? `F${r - 1}+D${r}-E${r}` : `D${r}-E${r}`, result: bal }; cellStyle(b, MONEY, { bold: true });
-    });
-    const e1 = w.getCell('E1'); e1.value = rows.length ? { formula: `F${4 + rows.length}`, result: bal } : 0; e1.font = { name: FONT, size: 14, bold: true }; e1.numFmt = MONEY;
-    jarRows.push({ name: j.name, ref: `'${sheetName}'!E1`, bal });
+    rows.forEach((x, k) => { const r = 8 + k; bal = r2(bal + (x.i || 0) - (x.o || 0));
+      bodyRow(w, r, cols, [utc(x.d), x.lab, x.a, x.i, x.o, { formula: k ? `F${r - 1}+D${r}-E${r}` : `D${r}-E${r}`, result: bal }], k, FMT); });
+    const lastR = 7 + Math.max(rows.length, 1);
+    // summary boxes
+    const box = (col, label, f, v) => { const a = w.getCell(4, col), b = w.getCell(5, col); a.value = label; a.font = font({ size: 9.5, color: C.muted });
+      b.value = { formula: f, result: v }; b.numFmt = FMT.money; b.font = font({ size: 14, bold: true, color: v < 0 ? 'FFB3392F' : C.ink }); };
+    const sIn = r2(rows.reduce((t, x) => t + (x.i || 0), 0)), sOut = r2(rows.reduce((t, x) => t + (x.o || 0), 0));
+    w.mergeCells('A5:B5'); w.mergeCells('A4:B4');
+    box(1, '目前餘額', rows.length ? `F${lastR}` : '0', bal); box(4, '存入合計', `SUM(D8:D${lastR})`, sIn); box(5, '扣除合計', `SUM(E8:E${lastR})`, sOut);
+    w.pageSetup.printTitlesRow = '7:7';
+    jarRows.push({ name: j.name, ref: `'${name}'!A5`, bal });
   }
 
-  /* 月度統計: spending by main category, then totals, income and net */
-  const order = S.cats.filter(c => c.kind !== 'in' && c.name !== BUY).map(c => c.name);
-  const m = wb.addWorksheet('月度統計', { views: [{ state: 'frozen', xSplit: 1, ySplit: 3, showGridLines: false }] });
-  titleCell(m.getCell('A1'), '每月收支（按付款日，只算已付）');
-  header(m, 3, [['月份', 11], ...order.map(c => [c, 12]), [`支出小計（不含${BUY}）`, 19], [BUY, 13], ['支出合計', 14], ['收入合計', 14], ['淨額', 14]]);
-  if (ds.length) {
-    let [y, mo] = ds[0].slice(0, 7).split('-').map(Number); const [ey, em] = ds.at(-1).slice(0, 7).split('-').map(Number);
-    const months = []; while (y < ey || (y === ey && mo <= em)) { months.push([y, mo]); mo++; if (mo > 12) { mo = 1; y++; } }
-    months.reverse().forEach(([y, mo], k) => {
-      const r = 4 + k, key = `${y}-${String(mo).padStart(2, '0')}`, ny = mo === 12 ? y + 1 : y, nm = mo === 12 ? 1 : mo + 1;
-      const rng = `${DT},">="&DATE(${y},${mo},1),${DT},"<"&DATE(${ny},${nm},1),${ST},"已付"`;
-      const inMonth = paid.filter(e => e.date.startsWith(key));
-      const c0 = m.getCell(r, 1); c0.value = `${y}/${String(mo).padStart(2, '0')}`; cellStyle(c0);
-      let sub = 0;
-      order.forEach((name, i) => { const v = paidOut(inMonth.filter(e => cName(e.sub) === name)); sub += v;
-        const c = m.getCell(r, i + 2); c.value = { formula: `SUMIFS(${OUT},${rng},${CAT},"${q(name)}")`, result: v }; cellStyle(c, MONEY); });
-      const n = order.length, buy = paidOut(inMonth.filter(e => cName(e.sub) === BUY)), inc = paidIn(inMonth);
-      const put = (col, f, v, o) => { const c = m.getCell(r, col); c.value = { formula: f, result: r2(v) }; cellStyle(c, MONEY, o); };
-      put(n + 2, `SUM(B${r}:${L(n)}${r})`, sub, { bold: true, soft: true });
-      put(n + 3, `SUMIFS(${OUT},${rng},${CAT},"${q(BUY)}")`, buy);
-      put(n + 4, `${L(n + 1)}${r}+${L(n + 2)}${r}`, sub + buy, { bold: true });
-      put(n + 5, `SUMIFS(${INC},${rng})`, inc);
-      put(n + 6, `${L(n + 4)}${r}-${L(n + 3)}${r}`, inc - sub - buy, { bold: true, soft: true });
-    });
-  }
-
-  /* 年度統計：固定開銷 / 一次性開銷 / 購置 / 收入 (by financial year) */
-  const y = wb.addWorksheet('年度統計', { views: [{ showGridLines: false }] });
-  titleCell(y.getCell('A1'), '每年收支・依資產（按付款日，只算已付）');
-  const assets = [...S.assets, ...(S.expenses.some(e => !e.asset) ? [{ id: '', name: '未指定資產' }] : [])];
-  let row = 3;
-  const block = (label, hint, col, crit, test) => {
-    y.getCell(row, 1).value = label; y.getCell(row, 1).font = { name: FONT, size: 12, bold: true };
-    note(y.getCell(row + 1, 1), hint);
-    header(y, row + 2, [['年度', fs === 1 ? 10 : 15], ...assets.map(a => [a.name, 20]), ['合計', 14]]);
-    years.forEach((yy, k) => {
-      const r = row + 3 + k;
-      const c0 = y.getCell(r, 1); c0.value = fyName(yy); cellStyle(c0);
-      let tot = 0;
-      assets.forEach((a, i) => {
-        const v = r2(paid.filter(e => fyOf(e.date) === yy && (e.asset || '') === a.id && test(e)).reduce((t, e) => t + +e.amount, 0)); tot += v;
-        const c = y.getCell(r, i + 2);
-        c.value = { formula: `SUMIFS(${col},${DT},">="&DATE(${yy},${fs},1),${DT},"<"&DATE(${yy + 1},${fs},1),${AS},"${a.id ? q(a.name) : '='}",${ST},"已付"${crit})`, result: v };
-        cellStyle(c, MONEY);
-      });
-      const n = assets.length;
-      const c = y.getCell(r, n + 2); c.value = { formula: `SUM(B${r}:${L(n)}${r})`, result: r2(tot) }; cellStyle(c, MONEY, { bold: true, soft: true });
-    });
-    row += 4 + years.length;
-  };
-  const once = CYC.once[0];
-  block('每年固定開銷', '週期是每月、每季、每半年或每年的帳單，例如水電網路、電信、管理費、房屋稅、保險', OUT, `,${CYCR},"<>${once}"`, e => e.cycle !== 'once' && !X.isIn(e));
-  block(`一次性開銷（不含${BUY}）`, '週期是「一次性」的花費，例如維修、規費、印花稅、過戶費', OUT, `,${CYCR},"${once}",${CAT},"<>${q(BUY)}"`, e => e.cycle === 'once' && cName(e.sub) !== BUY && !X.isIn(e));
-  block(BUY, '購屋、購車、訂金、家具家電等大筆購置', OUT, `,${CAT},"${q(BUY)}"`, e => cName(e.sub) === BUY && !X.isIn(e));
-  if (paid.some(X.isIn)) block('收入', '收入類別的所有紀錄，例如薪資、租金收入、利息', INC, '', X.isIn);
-
-  /* 預算: the app's forecast for the current year and the savings plan (values, not formulas) */
+  /* ---------- 預算 ---------- */
   const BG = X.budget;
   if (BG) {
-    const b = wb.addWorksheet('預算', { views: [{ showGridLines: false }] });
-    titleCell(b.getCell('A1'), `${BG.yearName}預算`);
-    note(b.getCell('A2'), `${BG.range}・由 Biledger 依固定帳單和歷史紀錄計算（不是 AI），預估方法寫在每一列`);
-    const kv = (r, k, v, money = true) => { const a = b.getCell(r, 1), c = b.getCell(r, 2); a.value = k; a.font = { name: FONT, size: 11 }; c.value = v; cellStyle(c, money ? MONEY : null, { bold: true }); };
-    kv(4, '年度預算', BG.budget); kv(5, '預估全年（實際＋預估剩餘）', BG.projected); kv(6, '實際已付', BG.actual); kv(7, '預估剩餘', BG.remaining);
-    kv(8, '預算差異（正數＝在預算內）', BG.variance); kv(9, '每月平均', BG.monthly); kv(10, '緩衝比例', `${BG.buffer}%`, false); kv(11, '預算來源', BG.locked ? '已鎖定' : '自動計算', false);
-    b.getColumn(1).width = 30; b.getColumn(2).width = 16;
-    header(b, 13, [['帳單', 30], ['資產', 18], ['週期', 8], ['預估方法', 34], ['本年度實際', 14], ['預估剩餘次數', 12], ['預估剩餘', 14], ['全年', 14]]);
-    BG.items.forEach((it, k) => { const r = 14 + k;
-      [it.name, it.asset, it.cycle, it.method, it.actual, it.n, it.remaining, null].forEach((v, c) => { const x = b.getCell(r, c + 1); x.value = v; cellStyle(x, [4, 6].includes(c) ? MONEY : null, { center: [2, 5].includes(c) }); });
-      const t = b.getCell(r, 8); t.value = { formula: `E${r}+G${r}`, result: r2(it.actual + it.remaining) }; cellStyle(t, MONEY, { bold: true }); });
-    const tr = 14 + BG.items.length;
-    b.getCell(tr, 1).value = '合計'; b.getCell(tr, 1).font = { name: FONT, bold: true };
-    [5, 7, 8].forEach(c => { const x = b.getCell(tr, c); x.value = { formula: `SUM(${L(c - 1)}14:${L(c - 1)}${tr - 1})`, result: r2(BG.items.reduce((t, it) => t + (c === 5 ? it.actual : c === 7 ? it.remaining : it.actual + it.remaining), 0)) }; cellStyle(x, MONEY, { bold: true, soft: true }); });
-    let sr = tr + 2;
-    b.getCell(sr, 1).value = '存錢計畫（未來 12 個月）'; b.getCell(sr, 1).font = { name: FONT, size: 12, bold: true };
-    kv(sr + 1, '帳單帳戶', BG.savings.jar || '未指定', false); kv(sr + 2, '存錢週期', BG.savings.every, false);
-    kv(sr + 3, '建議每期存入', BG.savings.per); kv(sr + 4, '平均每期', BG.savings.avg); kv(sr + 5, '未來 12 個月帳單（含緩衝）', BG.savings.need);
-    kv(sr + 6, '帳戶目前餘額', BG.savings.bal); kv(sr + 7, '還需要存', BG.savings.toSave);
-    sr += 9;
-    header(b, sr, [['月份', 30], ['帳單', 18], ['存入', 8], ['月底餘額', 34]]);
-    BG.savings.months.forEach((x, k) => { const r = sr + 1 + k; [x.m, x.out, x.inn, x.bal].forEach((v, c) => { const cell = b.getCell(r, c + 1); cell.value = v; cellStyle(cell, c ? MONEY : null); }); });
+    const b = newSheet(wb, '預算', { title: `${BG.yearName}預算`, sub: `${BG.range}・${subLine('・依固定帳單和過去紀錄計算（不是 AI），每一列寫了預估方法')}`, ledger });
+    const kv = [['年度預算', BG.budget, 'money'], ['預估全年（已付＋預估剩餘）', BG.projected, 'money'], ['已付', BG.actual, 'money'], ['預估剩餘', BG.remaining, 'money'],
+      ['預算差異（正數＝在預算內）', BG.variance, 'money'], ['每月平均', BG.monthly, 'money'], ['緩衝比例', `${BG.buffer}%`], ['預算來源', BG.locked ? '已鎖定' : '自動計算']];
+    const kc = [{ h: '項目', w: 30 }, { h: '金額', w: 16, fmt: 'money' }];
+    section(b, 4, '摘要'); headRow(b, 5, kc); kv.forEach(([k, v, f], i) => { bodyRow(b, 6 + i, [kc[0], { ...kc[1], fmt: f }], [k, v], i, FMT); if (!i) { b.getCell(6, 1).font = font({ bold: true }); b.getCell(6, 2).font = font({ bold: true }); } });
+    let r = 6 + kv.length + 2;
+    section(b, r, '固定帳單'); r++;
+    const bc = [{ h: '帳單', w: 30 }, { h: '資產', w: 16 }, { h: '週期', w: 11, align: 'center' }, { h: '預估方法', w: 34, wrap: true }, { h: '本年度已付', w: 13, fmt: 'money' }, { h: '剩餘次數', w: 9, align: 'center' }, { h: '預估剩餘', w: 13, fmt: 'money' }, { h: '全年', w: 13, fmt: 'money', bold: true }];
+    headRow(b, r, bc); r++; const s0 = r;
+    BG.items.forEach((it, k) => { bodyRow(b, r, bc, [it.name, it.asset, it.cycle, it.method, it.actual, it.n, it.remaining, { formula: `E${r}+G${r}`, result: r2(it.actual + it.remaining) }], k, FMT); r++; });
+    bodyRow(b, r, bc, ['合計', '', '', '', ...[5, 6, 7, 8].map(c => c === 6 ? '' : { formula: `SUM(${L(c - 1)}${s0}:${L(c - 1)}${r - 1})`, result: r2(BG.items.reduce((t, it) => t + (c === 5 ? it.actual : c === 7 ? it.remaining : it.actual + it.remaining), 0)) })], 0, FMT, 1, { total: true });
+    r += 3;
+    section(b, r, '存錢計畫（未來 12 個月）'); r++;
+    const sv = [['帳單帳戶', BG.savings.jar || '未指定'], ['存錢週期', BG.savings.every], ['建議每期存入', BG.savings.per, 'money'], ['平均每期', BG.savings.avg, 'money'], ['未來 12 個月帳單（含緩衝）', BG.savings.need, 'money'], ['帳戶目前餘額', BG.savings.bal, 'money'], ['還需要存', BG.savings.toSave, 'money']];
+    headRow(b, r, kc); r++; sv.forEach(([k, v, f], i) => { bodyRow(b, r, [kc[0], { ...kc[1], fmt: f }], [k, v], i, FMT); r++; });
+    r += 1;
+    const mc = [{ h: '月份', w: 30 }, { h: '帳單', w: 16, fmt: 'money' }, { h: '存入', w: 11, fmt: 'money' }, { h: '月底餘額', w: 34, fmt: 'money' }];
+    headRow(b, r, mc); r++; BG.savings.months.forEach((x, k) => { bodyRow(b, r, mc, [x.m, x.out, x.inn, x.bal], k, FMT); r++; });
   }
 
-  /* 總覽 (first sheet): income, spending and net per year, and jar balances */
-  titleCell(ov.getCell('A1'), `${X.ledgerName || 'Biledger'}・收支總覽`);
-  note(ov.getCell('A2'), `匯出日期 ${new Date().toISOString().slice(0, 10).replace(/-/g, '/')}・貨幣 ${X.currencyCode || ''}・${fs === 1 ? '年度從 1 月開始' : `財年從 ${fs} 月 1 日開始`}・只算已付`);
-  header(ov, 4, [['年度', 18], ['收入合計', 16], ['支出合計', 16], ['淨額', 16]]);
-  years.forEach((yy, k) => { const r = 5 + k, rng = `${DT},">="&DATE(${yy},${fs},1),${DT},"<"&DATE(${yy + 1},${fs},1),${ST},"已付"`, inY = paid.filter(e => fyOf(e.date) === yy);
-    const c0 = ov.getCell(r, 1); c0.value = fyName(yy); cellStyle(c0);
-    const a = ov.getCell(r, 2); a.value = { formula: `SUMIFS(${INC},${rng})`, result: paidIn(inY) }; cellStyle(a, MONEY);
-    const bq = ov.getCell(r, 3); bq.value = { formula: `SUMIFS(${OUT},${rng})`, result: paidOut(inY) }; cellStyle(bq, MONEY);
-    const c = ov.getCell(r, 4); c.value = { formula: `B${r}-C${r}`, result: r2(paidIn(inY) - paidOut(inY)) }; cellStyle(c, MONEY, { bold: true }); });
-  const tr = 5 + years.length;
-  ov.getCell(tr, 1).value = '全部'; ov.getCell(tr, 1).font = { name: FONT, bold: true };
-  [[2, paidIn(paid)], [3, paidOut(paid)], [4, paidIn(paid) - paidOut(paid)]].forEach(([c, v]) => { const x = ov.getCell(tr, c); x.value = { formula: c === 4 ? `B${tr}-C${tr}` : `SUM(${L(c - 1)}5:${L(c - 1)}${tr - 1})`, result: r2(v) }; cellStyle(x, MONEY, { bold: true, soft: true }); });
+  /* ---------- 總覽 (first sheet) ---------- */
+  [24, 15, 15, 15, 15].forEach((w, i) => { ov.getColumn(i + 1).width = w; });
+  const fy0 = years[0], cur0 = fy0 != null ? paid.filter(e => fyOf(e.date) === fy0) : [];
+  row = 4;
+  if (fy0 != null) {
+    section(ov, row, `${fyName(fy0)}重點`, fyRange(fy0)); row += 2;
+    const kpi = [['收入', inc(cur0)], ['支出', out(cur0.filter(e => !isBuy(e)))], ['淨額', r2(inc(cur0) - out(cur0.filter(e => !isBuy(e))))], [BUY, out(cur0.filter(isBuy))]];
+    kpi.forEach(([k, v], i) => { const a = ov.getCell(row, i + 1), b = ov.getCell(row + 1, i + 1); a.value = k; a.font = font({ size: 9.5, color: C.muted }); a.alignment = { horizontal: i ? 'right' : 'left' };
+      b.value = v; b.numFmt = FMT.money; b.font = font({ size: 15, bold: true, color: v < 0 ? 'FFB3392F' : C.ink }); b.border = { bottom: { style: 'medium', color: { argb: C.head } } }; });
+    row += 4;
+  }
+  section(ov, row, '各年度收支', `只算已付・支出不含${BUY}`); row += 2;
+  const yCols = [{ h: '年度', w: 24 }, { h: '收入', fmt: 'money' }, { h: '支出', fmt: 'money' }, { h: '淨額', fmt: 'money', bold: true }, { h: BUY, fmt: 'money' }];
+  headRow(ov, row, yCols); row++; const ys = row;
+  years.forEach((yy, k) => { const inY = paid.filter(e => fyOf(e.date) === yy), o = out(inY.filter(e => !isBuy(e)));
+    bodyRow(ov, row, yCols, [fyName(yy), { formula: `SUMIFS(${INC},${inFy(yy)})`, result: inc(inY) }, { formula: `SUMIFS(${OUT},${inFy(yy)},${CAT},"<>${q(BUY)}")`, result: o },
+      { formula: `B${row}-C${row}`, result: r2(inc(inY) - o) }, { formula: `SUMIFS(${OUT},${inFy(yy)},${CAT},"${q(BUY)}")`, result: out(inY.filter(isBuy)) }], k, FMT); row++; });
+  if (years.length > 1) { const o = out(paid.filter(e => !isBuy(e))), tv = [inc(paid), o, r2(inc(paid) - o), out(paid.filter(isBuy))];
+    bodyRow(ov, row, yCols, ['全部', ...['B', 'C', 'D', 'E'].map((col, j) => ({ formula: `SUM(${col}${ys}:${col}${row - 1})`, result: tv[j] }))], 0, FMT, 1, { total: true }); row++; }
+  row += 2;
+  if (fy0 != null) {
+    const top = outCats.map(c => ({ name: c.name, v: out(cur0.filter(e => cName(e.sub) === c.name)) })).filter(x => x.v > 0).sort((a, b) => b.v - a.v);
+    if (top.length) {
+      const tot = top.reduce((t, x) => t + x.v, 0);
+      section(ov, row, `${fyName(fy0)}支出分佈`); row++;
+      const tc = [{ h: '大類', w: 24 }, { h: '金額', fmt: 'money' }, { h: '佔比', fmt: 'pct' }];
+      headRow(ov, row, tc); row++;
+      top.forEach((x, k) => { bodyRow(ov, row, tc, [x.name, x.v, tot ? x.v / tot : 0], k, FMT); row++; });
+      row += 2;
+    }
+  }
   if (jarRows.length) {
-    header(ov, tr + 2, [['存錢罐', 18], ['目前餘額', 16]]);
-    jarRows.forEach((j, k) => { const r = tr + 3 + k, a = ov.getCell(r, 1), c = ov.getCell(r, 2); a.value = j.name; cellStyle(a); c.value = { formula: j.ref, result: j.bal }; cellStyle(c, MONEY); });
+    section(ov, row, '存錢罐餘額', `截至 ${today}`); row += 2;
+    const jc = [{ h: '存錢罐', w: 24 }, { h: '目前餘額', fmt: 'money', bold: true }];
+    headRow(ov, row, jc); row++;
+    jarRows.forEach((j, k) => { bodyRow(ov, row, jc, [j.name, { formula: j.ref, result: j.bal }], k, FMT); row++; });
+    row += 2;
   }
-  if (BG) { const r = tr + 4 + jarRows.length; ov.getCell(r, 1).value = `${BG.yearName}預算`; ov.getCell(r, 1).font = { name: FONT, bold: true };
-    const c = ov.getCell(r, 2); c.value = BG.budget; cellStyle(c, MONEY, { bold: true }); note(ov.getCell(r, 3), '詳細請看「預算」分頁'); }
-
-  /* 清單 */
-  const l = wb.addWorksheet('清單', { views: [{ showGridLines: false }] });
-  titleCell(l.getCell('A1'), '資產');
-  header(l, 2, [['資料夾', 12], ['資產', 26], ['暱稱', 20], ['狀態', 8]]);
-  let r = 3;
-  for (const f of S.folders) for (const a of S.assets.filter(a => a.folder === f.id)) {
-    [f.name, a.name, a.nick || '', a.archived ? '封存' : '使用中'].forEach((v, i) => { const c = l.getCell(r, i + 1); c.value = v; cellStyle(c); }); r++;
-  }
-  titleCell(l.getCell('F1'), '類別');
-  [['大類', 12], ['類別', 22]].forEach(([h, w], i) => { const c = l.getCell(2, 6 + i); c.value = h; c.font = { name: FONT, bold: true, color: { argb: 'FFFFFFFF' } }; c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: GREEN } }; l.getColumn(6 + i).width = w; });
-  r = 3; for (const c of S.cats) for (const s of c.subs) { [c.name, s.name].forEach((v, i) => { const x = l.getCell(r, 6 + i); x.value = v; cellStyle(x); }); r++; }
-  titleCell(l.getCell('I1'), '付款方式');
-  const mh = l.getCell(2, 9); mh.value = '付款方式'; mh.font = { name: FONT, bold: true, color: { argb: 'FFFFFFFF' } }; mh.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: GREEN } }; l.getColumn(9).width = 24;
-  S.methods.forEach((x, i) => { const c = l.getCell(3 + i, 9); c.value = x; cellStyle(c); });
-  l.getColumn(5).width = 3; l.getColumn(8).width = 3;
+  if (BG) { section(ov, row, `${BG.yearName}預算`); row++; const pc = [{ h: '項目', w: 24 }, { h: '金額', fmt: 'money' }]; headRow(ov, row, pc); row++;
+    [['年度預算', BG.budget], ['預估全年', BG.projected], ['已付', BG.actual]].forEach(([k, v], i) => { bodyRow(ov, row, pc, [k, v], i, FMT); row++; }); }
+  // what each sheet is for
+  row += 2;
+  const guide = [['總覽', '這一頁：年度重點、各年度收支、存錢罐餘額'], ['收支明細', '每一筆收入和支出，可以用表頭的 ▼ 篩選'], ['月度損益', '每年 12 個月的收入、支出和淨額'], ['年度類別', '每個類別每年的金額'], ['資產收支', '每個資產（房子、車子…）每年的收支'],
+    ...(S.jars.length ? [['存錢罐-…', '每個存錢罐的存入、扣除和餘額']] : []), ...(BG ? [['預算', '今年的預算和存錢計畫']] : [])];
+  section(ov, row, '各分頁說明'); row++;
+  const gc = [{ h: '分頁', w: 24 }, { h: '內容' }]; headRow(ov, row, gc); ov.mergeCells(row, 2, row, 5); row++;
+  guide.forEach(([a, b], k) => { bodyRow(ov, row, gc, [a, b], k, FMT); ov.mergeCells(row, 2, row, 5); ov.getCell(row, 1).font = font({ bold: true }); row++; });
 
   /* hidden full backup, read back by import */
   const bk = wb.addWorksheet(BACKUP, { state: 'veryHidden' });
   const cfg = { v: S.v || 3 }; ['folders', 'assets', 'cats', 'methods', 'fields', 'jars', 'bills', 'buffer', 'currency', 'fyStart', 'budget'].forEach(k => cfg[k] = S[k]);
   const json = JSON.stringify({ app: 'house-car-ledger', v: cfg.v, cfg, expenses: S.expenses, moves: S.moves });
   for (let i = 0, k = 1; i < json.length; i += 30000, k++) bk.getCell(k, 1).value = json.slice(i, i + 30000);
-
   const buf = await wb.xlsx.writeBuffer();
   return new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
 }
@@ -258,8 +339,11 @@ export async function parseWorkbook(file, X) {
   // No backup sheet: read the visible tables, matching names to the current setup.
   const ws = wb.getWorksheet('收支明細') || wb.getWorksheet('開銷明細');
   if (!ws) throw new Error('找不到「收支明細」分頁');
-  // newer files: F 收入 / G 支出 and everything after shifts one column right
-  const split = txt(ws.getCell(2, 6)) === '收入' && txt(ws.getCell(2, 7)) === '支出', o = split ? 1 : 0;
+  // find the header row (row 2 in older files, row 4 now) and read columns by their names
+  let hr = 0; for (let r = 1; r <= 8 && !hr; r++) if (txt(ws.getCell(r, 1)) === '日期') hr = r;
+  if (!hr) throw new Error('「收支明細」分頁裡找不到表頭');
+  const col = {}; ws.getRow(hr).eachCell((cl, i) => { const h = txt(cl); if (h && !(h in col)) col[h] = i; });
+  const get = (r, ...names) => { for (const n of names) if (col[n]) return ws.getCell(r, col[n]); return null; };
   const cfg = JSON.parse(JSON.stringify({ ...X.defaultConfig(), ...pick(X.S) }));
   const folderFor = name => { let f = cfg.folders.find(f => f.name === name); if (!f) { f = { id: X.uid('f'), name }; cfg.folders.push(f); } return f; };
   const assetFor = (name, folder, nick) => {
@@ -286,24 +370,32 @@ export async function parseWorkbook(file, X) {
   }
 
   const expenses = [];
-  for (let r = 3; r <= ws.rowCount; r++) {
-    const date = isoOf(val(ws.getCell(r, 1))), inc = split ? +val(ws.getCell(r, 6)) || 0 : 0;
-    const amount = split ? (inc || +val(ws.getCell(r, 7)) || 0) : Math.abs(+val(ws.getCell(r, 6))), income = split ? inc > 0 : txt(ws.getCell(r, 15)) === '收入';
+  for (let r = hr + 1; r <= ws.rowCount; r++) {
+    const date = isoOf(val(ws.getCell(r, 1)));
+    const inc = +val(get(r, '收入')) || 0, outv = +val(get(r, '支出')) || 0, amt = Math.abs(+val(get(r, '金額')) || 0);
+    const income = col['收入'] ? inc > 0 : ['收入'].includes(txt(get(r, '收支', '類型')) || txt(ws.getCell(r, 15)));
+    const amount = col['收入'] ? (inc || outv) : amt;
     if (!date || !amount) continue;
-    const sub = subFor(txt(ws.getCell(r, 3)), txt(ws.getCell(r, 4)), income);
-    const name = txt(ws.getCell(r, 5)), method = txt(ws.getCell(r, 11 + o));
+    const sub = subFor(txt(get(r, '大類')), txt(get(r, '類別')), income);
+    const name = txt(get(r, '說明', '名稱')), method = txt(get(r, '付款方式'));
     if (method && !cfg.methods.includes(method)) cfg.methods.push(method);
-    const due = txt(ws.getCell(r, 13 + o)) === '待繳';
-    expenses.push({ _in: income, id: X.uid('e'), date, asset: txt(ws.getCell(r, 2)) ? assetFor(txt(ws.getCell(r, 2))).id : '', sub: sub.id, name: name === sub.name ? '' : name,
-      amount: r2(amount), ps: isoOf(val(ws.getCell(r, 7 + o))) || '', pe: isoOf(val(ws.getCell(r, 8 + o))) || '', src: jarFor(txt(ws.getCell(r, 10 + o))), method,
-      cycle: cycOf(txt(ws.getCell(r, 12 + o))), status: due ? 'due' : 'paid', due: due ? date : '', note: txt(ws.getCell(r, 14 + o)), extra: {} });
+    const due = txt(get(r, '狀態')) === '待繳';
+    let ps = isoOf(val(get(r, '使用期間（起）'))) || '', pe = isoOf(val(get(r, '使用期間（迄）'))) || '';
+    const per = txt(get(r, '使用期間')).match(/^(\d{4})\/(\d{2})\/(\d{2})\s*–\s*(\d{2})\/(\d{2})$/);
+    if (per) { ps = `${per[1]}-${per[2]}-${per[3]}`; pe = `${+per[4] < +per[2] ? +per[1] + 1 : per[1]}-${per[4]}-${per[5]}`; }
+    const asset = txt(get(r, '資產'));
+    const assetId = asset ? (cfg.assets.find(a => a.name === asset || (a.nick && a.nick === asset)) || assetFor(asset)).id : '';
+    expenses.push({ _in: income, id: X.uid('e'), date, asset: assetId, sub: sub.id, name: name === sub.name ? '' : name,
+      amount: r2(amount), ps, pe, src: jarFor(txt(get(r, '存錢罐'))), method,
+      cycle: cycOf(txt(get(r, '週期'))), status: due ? 'due' : 'paid', due: due ? date : '', note: txt(get(r, '備註')), extra: {} });
   }
 
   const moves = [];
   wb.eachSheet(w => {
-    if (!w.name.startsWith('存錢罐-')) return;
+    if (!/^存錢罐[-・]/.test(w.name)) return;
     const jid = jarFor(w.name.slice(4));
-    for (let r = 5; r <= w.rowCount; r++) {
+    let h = 0; for (let r = 1; r <= 10 && !h; r++) if (txt(w.getCell(r, 1)) === '日期') h = r;
+    for (let r = (h || 4) + 1; r <= w.rowCount; r++) {
       const date = isoOf(val(w.getCell(r, 1))), inn = +val(w.getCell(r, 4)) || 0, out = +val(w.getCell(r, 5)) || 0, lab = txt(w.getCell(r, 2));
       if (!date || !(inn || out)) continue;
       const own = (amt, inc) => expenses.find(e => e.src === jid && e.date === date && Math.abs(e.amount - amt) < 0.005 && !!e._in === inc && !e._jar);
@@ -321,12 +413,13 @@ function pick(S) { const c = {}; ['folders', 'assets', 'cats', 'methods', 'field
 // One month of one ledger for family or an accountant: 月報 (summary, accounts, categories, assets, bills), 明細, and 收據.
 export async function exportMonthReport(X, R) {
   const ExcelJS = await lib();
-  const [, sym, dp] = X.cur, num = `"${sym}"#,##0${dp ? '.' + '0'.repeat(dp) : ''}`, MONEY = `${num};-${num};"-"`, PCT = '0%';
+  const [, sym, dp] = X.cur, num = `#,##0${dp ? '.' + '0'.repeat(dp) : ''}`, MONEY = `${num};[Red]-${num};"–"`, PCT = '0%';
   const wb = new ExcelJS.Workbook(); wb.creator = 'Biledger';
   const ws = wb.addWorksheet('月報', { views: [{ showGridLines: false }], pageSetup: { paperSize: 9, orientation: 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 0 } });
   [24, 16, 16, 16, 16].forEach((w, i) => { ws.getColumn(i + 1).width = w; });
   titleCell(ws.getCell('A1'), `${X.ledgerName || 'Biledger'}・${R.label}月報`);
-  note(ws.getCell('A2'), `${R.assetLabel}・${R.ms.replace(/-/g, '/')} – ${R.me.replace(/-/g, '/')}・貨幣 ${X.currencyCode || ''}・匯出日期 ${new Date().toISOString().slice(0, 10).replace(/-/g, '/')}・只算已付`);
+  ws.pageSetup.margins = { left: 0.5, right: 0.5, top: 0.6, bottom: 0.6, header: 0.3, footer: 0.3 }; ws.headerFooter = { oddFooter: `&L&8${X.ledgerName || 'Biledger'}・${R.label}月報&R&8第 &P 頁，共 &N 頁` };
+  note(ws.getCell('A2'), `${R.assetLabel}・${R.ms.replace(/-/g, '/')} – ${R.me.replace(/-/g, '/')}・金額單位 ${X.currencyCode || ''}・匯出日期 ${new Date().toISOString().slice(0, 10).replace(/-/g, '/')}・只算已付`);
   let r = 4;
   const section = (t, hint) => { ws.getCell(r, 1).value = t; ws.getCell(r, 1).font = { name: FONT, size: 12, bold: true }; if (hint) note(ws.getCell(r, 2), hint); r++; };
   const put = (row, vals, fmts = [], opts = {}) => vals.forEach((v, i) => { const c = ws.getCell(row, i + 1); c.value = v; cellStyle(c, fmts[i] || null, opts); });
@@ -374,15 +467,15 @@ export async function exportMonthReport(X, R) {
 
   // 明細
   const d = wb.addWorksheet('明細', { views: [{ state: 'frozen', ySplit: 2, showGridLines: false }] });
-  const cols = [['日期', 12], ['資產', 22], ['大類', 11], ['類別', 14], ['名稱', 22], ['收入', 13], ['支出', 13], ['存錢罐', 12], ['付款方式', 18], ['備註', 30], ['收據', 7], ['留言', 30]];
+  const cols = [['日期', 12], ['資產', 22], ['大類', 11], ['類別', 14], ['名稱', 22], ['收入', 13], ['支出', 13], ['存錢罐', 12], ['備註', 30], ['收據', 7], ['留言', 30]];
   const first = 3, last = 2 + Math.max(R.rows.length, 1);
   d.getCell('A1').value = '合計'; d.getCell('A1').font = { name: FONT, bold: true };
   [['F1', `SUBTOTAL(109,F${first}:F${last})`, R.cur.income], ['G1', `SUBTOTAL(109,G${first}:G${last})`, R.cur.spend], ['I1', 'F1-G1', R.cur.net]].forEach(([a, f, v]) => { const c = d.getCell(a); c.value = { formula: f, result: r2(v) }; c.font = { name: FONT, bold: true }; c.numFmt = MONEY; });
   d.getCell('H1').value = '淨額'; d.getCell('H1').font = { name: FONT, bold: true }; d.getCell('H1').alignment = { horizontal: 'right' };
   header(d, 2, cols);
   R.rows.forEach((e, i) => { const row = first + i;
-    [utc(e.date), e.asset, e.cat, e.sub, e.name, e.inc ? e.amount : null, e.inc ? null : e.amount, e.jar, e.method, e.note, e.receipt ? '有' : '', e.comments].forEach((v, j) => {
-      const c = d.getCell(row, j + 1); c.value = v; cellStyle(c, j === 0 ? DATE : (j === 5 || j === 6) ? MONEY : null, { center: [0, 10].includes(j) }); if (j === 11 || j === 9) c.alignment = { wrapText: true, vertical: 'top' }; }); });
+    [utc(e.date), e.asset, e.cat, e.sub, e.name, e.inc ? e.amount : null, e.inc ? null : e.amount, e.jar, e.note, e.receipt ? '有' : '', e.comments].forEach((v, j) => {
+      const c = d.getCell(row, j + 1); c.value = v; cellStyle(c, j === 0 ? DATE : (j === 5 || j === 6) ? MONEY : null, { center: [0, 9].includes(j) }); if (i % 2) c.fill = fill(C.band); if (j === 10 || j === 8) c.alignment = { wrapText: true, vertical: 'top' }; }); });
   d.autoFilter = { from: { row: 2, column: 1 }, to: { row: last, column: cols.length } };
 
   // 收據: each photo under a caption, scaled to 360 px wide

@@ -26,8 +26,8 @@ export function localNow(now, tz) {
 /**
  * @param ledger { name, cfg, expenses: [], moves: [] }
  * @param today  "YYYY-MM-DD" in the person's time zone
- * @param types  { bills: bool, jars: bool }
- * @returns { bills: [{date, days, name, amount, estimate}], jars: [{name, balance, alert}] }
+ * @param types  { bills: bool (recurring bills coming up), due: bool (records marked 待繳), jars: bool, log: days (0 = off) }
+ * @returns { bills: [{date, days, name, amount, estimate}], jars: [{name, balance, alert}], log: {days} | null }
  */
 export function remindersFor(ledger, today, types = { bills: true, jars: true }) {
   const cfg = ledger.cfg || {}, cats = cfg.cats || [], assets = cfg.assets || [];
@@ -35,15 +35,18 @@ export function remindersFor(ledger, today, types = { bills: true, jars: true })
   const assetName = id => { const a = assets.find(x => x.id === id); return a ? (a.nick && ['house', 'apartment', 'land', 'shop', 'company', 'office', 'factory', 'barn'].includes(a.kind) ? a.nick : a.name) : ''; };
   const label = (sub, asset, name) => [name || subInfo[sub]?.name || '帳單', assetName(asset)].filter(Boolean).join('・');
   const paid = (ledger.expenses || []).filter(e => e.status === 'paid');
-  const out = { bills: [], jars: [] };
+  const out = { bills: [], jars: [], log: null };
+  const wantBills = types.bills !== false, wantDue = (types.due ?? types.bills) !== false;
+  const due = (ledger.expenses || []).filter(e => e.status === 'due');
 
-  if (types.bills !== false) {
-    const due = (ledger.expenses || []).filter(e => e.status === 'due');
+  if (wantDue) {
     for (const e of due) {
       const d = e.due || e.date, days = daysBetween(today, d);
       const lead = (cfg.bills || []).find(b => b.asset === e.asset && b.sub === e.sub)?.lead ?? 3;
       if (days <= lead && days >= -7) out.bills.push({ date: d, days, name: label(e.sub, e.asset, e.name), amount: +e.amount || 0, estimate: false });
     }
+  }
+  if (wantBills) {
     for (const b of cfg.bills || []) {
       const step = CYC_MONTHS[b.cycle];
       if (!b.on || !step || subInfo[b.sub]?.income) continue;
@@ -56,7 +59,15 @@ export function remindersFor(ledger, today, types = { bills: true, jars: true })
       const recent = hist.slice(-3), amount = +b.manual > 0 ? +b.manual : recent.length ? recent.reduce((t, e) => t + +e.amount, 0) / recent.length : +b.init || 0;
       out.bills.push({ date: next, days, name: label(b.sub, b.asset), amount, estimate: !(+b.manual > 0) });
     }
-    out.bills.sort((a, b) => (a.date < b.date ? -1 : 1));
+  }
+  out.bills.sort((a, b) => (a.date < b.date ? -1 : 1));
+  // "remind me to log": nothing recorded for N days (then again every N days)
+  const every = +types.log || 0;
+  if (every > 0) {
+    const iso = t => new Date(t).toISOString().slice(0, 10);
+    const stamps = [...(ledger.expenses || []), ...(ledger.moves || [])].map(x => [x.date, x.at ? iso(x.at) : ''].sort().at(-1)).filter(Boolean).sort();
+    const last = stamps.at(-1);
+    if (last) { const days = daysBetween(last, today); if (days >= every && (days - every) % every === 0) out.log = { days, last }; }
   }
   if (types.jars !== false) {
     for (const j of cfg.jars || []) {
@@ -79,10 +90,11 @@ export function messageFor(ledgerName, r, currency) {
     ...r.bills.map(b => `${b.name} ${md(b.date)}（${when(b.days)}）${b.estimate ? '約 ' : ''}${fmt(b.amount)}`),
     ...r.jars.map(j => `存錢罐「${j.name}」餘額 ${fmt(j.balance)}，低於 ${fmt(j.alert)}`),
   ];
+  if (r.log) lines.push(`已經 ${r.log.days} 天沒有記帳了（上次 ${md(r.log.last)}），記得把最近的收支補上`);
   if (!lines.length) return null;
   const title = r.bills.length
     ? `${ledgerName}：${r.bills.length} 筆帳單${r.bills.some(b => b.days < 0) ? '要繳（含逾期）' : '快到期'}`
-    : `${ledgerName}：存錢罐餘額不足`;
+    : r.jars.length ? `${ledgerName}：存錢罐餘額不足` : `${ledgerName}：該記帳囉`;
   const more = lines.length > 4 ? `\n…還有 ${lines.length - 4} 項，打開 App 看全部` : '';
   return { title, body: lines.slice(0, 4).join('\n') + more };
 }

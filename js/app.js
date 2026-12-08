@@ -804,7 +804,7 @@ function moveForm(m,kind,jid){
       <div class="f"><label for="jn">說明</label><input id="jn" type="text" value="${esc(m.note)}" placeholder="${m.kind==='in'?'例如：媽媽匯入':'例如：爸媽來澳現金'}"></div></div>
     ${isNew?'':'<div id="jdelwrap"><button class="btn danger" style="width:100%" id="jdel">刪除</button></div>'}</div>`,root=>{
     root.querySelector('#jsave').onclick=()=>{const a=+root.querySelector('#ja').value;if(!a){toast('請輸入金額');return}
-      Object.assign(m,{amount:a,jar:root.querySelector('#jj').value,kind:root.querySelector('#jk').value,date:root.querySelector('#jd').value||TODAY,note:root.querySelector('#jn').value.trim()});
+      if(isNew)m.at=Date.now();Object.assign(m,{amount:a,jar:root.querySelector('#jj').value,kind:root.querySelector('#jk').value,date:root.querySelector('#jd').value||TODAY,note:root.querySelector('#jn').value.trim()});
       B.putMove(clean(m)).catch(fail);if(isNew)S.moves.push(m);closeSheet();rerender();toast('已儲存')};
     const del=root.querySelector('#jdel');if(del)del.onclick=()=>confirmIn(root.querySelector('#jdelwrap'),()=>{S.moves=S.moves.filter(x=>x!==m);B.delMove(m.id).catch(fail);closeSheet();rerender();toast('已刪除')});
   },{label:'儲存',id:'jsave'});
@@ -827,7 +827,7 @@ function xferForm(xid,fromJar){
     $('#xsave').onclick=()=>{const a=+$('#xa').value,f=$('#xf').value,t=$('#xt').value;
       if(!(a>0)){toast('請輸入金額');return} if(f===t){toast('「從」和「轉到」要選不同的存錢罐');return}
       const id=xid||uid('x'),date=$('#xd').value||TODAY,note=$('#xn').value.trim();
-      const o=out0||{id:uid('m')},i=in0||{id:uid('m')};
+      const o=out0||{id:uid('m'),at:Date.now()},i=in0||{id:uid('m'),at:Date.now()};
       Object.assign(o,{xfer:id,kind:'out',jar:f,peer:t,amount:a,date,note});Object.assign(i,{xfer:id,kind:'in',jar:t,peer:f,amount:a,date,note});
       if(!out0)S.moves.push(o);if(!in0)S.moves.push(i);
       B.putMove(clean(o)).catch(fail);B.putMove(clean(i)).catch(fail);closeSheet();rerender();toast('已儲存')};
@@ -855,11 +855,13 @@ function jarForm(j){
 }
 
 /* ---------- expense form ---------- */
+// how often this kind of record repeats: from its recurring bill, if there is one
+const billCycle=(asset,sub)=>S.bills.find(b=>b.sub===sub&&(b.asset||'')===(asset||''))?.cycle||null;
 function lastOf(asset,sub,except){return paid().filter(e=>e.asset===asset&&e.sub===sub&&e.id!==except).sort((a,b)=>a.date<b.date?-1:1).at(-1)}
 function expenseForm(e,preset){
   const isNew=!e;
   const lastNew=S.expenses.filter(x=>x.status==='paid').sort((a,b)=>a.date<b.date?-1:1).at(-1);
-  e=e?{...e,extra:{...(e.extra||{})}}:{id:uid('e'),name:'',asset:lastNew?.asset||S.assets.find(a=>!a.archived)?.id||'',date:TODAY,amount:'',sub:lastNew?.sub||S.cats.find(c=>c.subs.length)?.subs[0]?.id||'',cycle:'monthly',method:S.methods[0],src:S.jars[0]?.id||NONE,note:'',ps:'',pe:'',status:'paid',due:'',extra:{},...(preset||{})};
+  e=e?{...e,extra:{...(e.extra||{})}}:{id:uid('e'),name:'',asset:lastNew?.asset||S.assets.find(a=>!a.archived)?.id||'',date:TODAY,amount:'',sub:lastNew?.sub||S.cats.find(c=>c.subs.length)?.subs[0]?.id||'',src:S.jars[0]?.id||NONE,note:'',ps:'',pe:'',status:'paid',due:'',extra:{},...(preset||{})};
   const orig=isNew?null:S.expenses.find(x=>x.id===e.id);
   let kind=isInSub(e.sub)?'in':'out';
   const srcs=[...S.jars.map(j=>[j.id,j.name]),[NONE,NONE_LABEL]];
@@ -879,8 +881,6 @@ function expenseForm(e,preset){
     </div>
     <div class="fgroup">
       <div class="f col"><label id="xsrcl">${kind==='in'?'存到哪裡':'從哪裡扣'}</label><div class="seg" id="xsrc">${srcs.map(([k,v])=>`<button type="button" data-src="${k}" aria-pressed="${e.src===k}">${esc(k===NONE&&kind==='in'?'不存進存錢罐':v)}</button>`).join('')}</div></div>
-      <div class="f"><label for="xc">週期</label><select id="xc">${Object.entries(CYC).map(([k,[l]])=>`<option value="${k}"${e.cycle===k?' selected':''}>${l}</option>`).join('')}</select></div>
-      <div class="f"><label for="xm">付款方式</label><select id="xm">${[...new Set([...S.methods,e.method].filter(Boolean))].map(m=>`<option${m===e.method?' selected':''}>${esc(m)}</option>`).join('')}</select></div>
     </div>
     <div class="fgroup">
       <div class="f col"><label for="xno">備註</label><textarea id="xno" placeholder="例如：帳單期間、幫誰代付">${esc(e.note)}</textarea></div>
@@ -909,10 +909,10 @@ function expenseForm(e,preset){
       amountColor();prefill();sync()});
     // new entries: fill cycle, method, period and the amount hint from the last record of this category
     const prefill=()=>{ if(!isNew) return; $('#xps').value='';$('#xpe').value='';$('#xa').placeholder=zeroText(); const last=lastOf($('#xas').value,$('#xs').value);
-      $('#xc').value=last?last.cycle:'once';
-      if(last){ if(S.methods.includes(last.method))$('#xm').value=last.method; setSrc(last.src);
+      const step=CYC[billCycle($('#xas').value,$('#xs').value)||last?.cycle]?.[1];
+      if(last){ setSrc(last.src);
         $('#xa').placeholder=(+last.amount).toFixed(cur()[2]);
-        if(last.ps&&last.pe&&CYC[last.cycle][1]){const ns=addDays(last.pe,1);$('#xps').value=ns;$('#xpe').value=addDays(addMonths(ns,CYC[last.cycle][1]),-1);} }
+        if(last.ps&&last.pe&&step){const ns=addDays(last.pe,1);$('#xps').value=ns;$('#xpe').value=addDays(addMonths(ns,step),-1);} }
       sync(); };
     root.querySelectorAll('[data-src]').forEach(b=>b.onclick=()=>setSrc(b.dataset.src));
     root.querySelectorAll('[data-st]').forEach(b=>b.onclick=()=>{e.status=b.dataset.st;root.querySelectorAll('[data-st]').forEach(x=>x.setAttribute('aria-pressed',x===b));$('#xdl').textContent=e.status==='due'?'截止日':'付款日'});
@@ -928,11 +928,13 @@ function expenseForm(e,preset){
       const a=$('#xa').value===''&&$('#xa').placeholder!==zeroText()?+$('#xa').placeholder:+$('#xa').value;
       if(!a){toast('請輸入金額');return}
       sync();
-      Object.assign(e,{amount:a,cycle:$('#xc').value,method:$('#xm').value,note:$('#xno').value.trim(),name:$('#xn').value.trim()});
+      if(!orig)e.cycle=billCycle(e.asset,e.sub)||'once';
+      Object.assign(e,{amount:a,note:$('#xno').value.trim(),name:$('#xn').value.trim()});
       e.due=e.status==='due'?e.date:'';
       S.fields.forEach((f,i)=>{e.extra[f]=$('#xf'+i).value});
       if(rcpt===null&&e.receipt){B.delReceipt(e.id).catch(fail);delete e.receipt}
       if(rcpt){B.putReceipt(e.id,rcpt).catch(fail);e.receipt={name:rcpt.name,type:rcpt.type}}
+      if(!orig)e.at=Date.now();
       if(orig)Object.assign(orig,e);else S.expenses.push(e);
       B.putExpense(clean(e)).catch(fail);closeSheet();rerender();toast(isNew?(kind==='in'?'已記下收入':'已記下'):'已更新');
     };
@@ -965,8 +967,6 @@ function renderSetup(){
       S.cats.map(c=>`<div class="card pad stack" style="gap:12px"><div class="row">${catIcon(c.id)}<b class="grow">${esc(c.name)}${c.kind==='in'?' <span class="pill acc">收入</span>':''}</b><button class="btn sm ghost" data-act="editcat" data-id="${c.id}">編輯</button></div>
         <div class="subgrid">${c.subs.map(x=>`<button class="stile" data-act="editsub" data-id="${x.id}">${catIcon(c.id,true,x.id)}<span class="ell">${esc(x.name)}</span>${cnt(x.id)?`<span class="tiny faint num">${cnt(x.id)}</span>`:''}</button>`).join('')}<button class="stile add" data-act="newsub" data-id="${c.id}">＋ 新增小類</button></div></div>`).join('')+
       `<div class="inline"><button class="btn ghost" data-act="newcat">＋ 新增大類</button><button class="btn ghost" data-act="sortcats">調整大類順序</button></div>
-      <div class="card pad stack" style="gap:12px"><div class="row"><b class="grow">付款方式</b>${S.methods.length>1?'<button class="btn sm ghost" data-act="sortlist" data-id="methods">調整順序</button>':''}</div>
-        <div class="chips">${S.methods.map((m,i)=>`<button class="chip" data-act="edititem" data-id="methods:${i}">${esc(m)}</button>`).join('')}<button class="chip addchip" data-act="newitem" data-id="methods">＋ 新增</button></div></div>
       <div class="card pad stack" style="gap:12px"><div class="row"><b class="grow">自訂欄位</b>${S.fields.length>1?'<button class="btn sm ghost" data-act="sortlist" data-id="fields">調整順序</button>':''}</div>
         <div class="small muted">會出現在記帳表單裡，例如「發票號碼」「里程數」。</div>
         <div class="chips">${S.fields.map((f,i)=>`<button class="chip" data-act="edititem" data-id="fields:${i}">${esc(f)}</button>`).join('')}<button class="chip addchip" data-act="newitem" data-id="fields">＋ 新增</button></div></div>`;
@@ -998,7 +998,7 @@ function renderSetup(){
       ${[['google','google.com'],['github','github.com']].map(([k,p])=>`<div class="srow"><span class="grow">${B.providerLabel(p)} 登入</span>${linked.includes(p)?'<span class="small" style="color:var(--accent);font-weight:600">已連結 ✓</span>':`<button class="btn sm" data-act="linkp" data-id="${k}">連結</button>`}</div>`).join('')}
       <div class="srow"><span class="grow">Email 和密碼登入</span>${linked.includes('password')?'<span class="small" style="color:var(--accent);font-weight:600">已設定 ✓</span>':'<button class="btn sm" data-act="addpw">設定密碼</button>'}</div></div>
       <div class="hint">連結多種登入方式後，用哪一種登入都會看到同一份資料。</div>
-      <div class="card pad stack" style="gap:10px"><b>Excel</b><div class="small muted">匯出的檔案有：開銷明細、每個存錢罐、月度統計、年度統計、清單。檔案裡也藏了一份完整備份，之後可以用「匯入」還原。</div>
+      <div class="card pad stack" style="gap:10px"><b>Excel</b><div class="small muted">匯出的檔案有：總覽、收支明細、月度損益、年度類別、資產收支、每個存錢罐和預算，可以直接給會計或家人看。檔案裡也藏了一份完整備份，之後可以用「匯入」還原。</div>
         <div class="inline"><button class="btn primary sm" data-act="exportx">匯出 Excel</button><label class="btn sm" data-eo><input type="file" id="impfile" accept=".xlsx" hidden>匯入 Excel</label></div><div id="impwrap"></div></div>
 
       ${flags.length&&canEdit()?`<div class="card"><div class="srow"><b class="grow">匯入資料確認（${flags.length}）</b></div>
@@ -1317,7 +1317,7 @@ function budgetExport(){
       months:sp.months.map(x=>({m:x.m.replace('-','/'),out:r2x(x.out),inn:r2x(x.inn),bal:r2x(x.bal)}))}};
 }
 const r2x=n=>Math.round((+n||0)*100)/100;
-const xctx=()=>({fyStart:fyStart(),ledgerName:LEDGER?.name||'',currencyCode:S.currency,budget:budgetExport(),S,CYC,NONE,NONE_LABEL,assetOf,subName,catOf,jarOf,title,timing,defaultConfig,uid,isIn,sv,cur:cur(),buyName:buyName()});
+const xctx=()=>({assetShort,moveLabel,fyStart:fyStart(),ledgerName:LEDGER?.name||'',currencyCode:S.currency,budget:budgetExport(),S,CYC,NONE,NONE_LABEL,assetOf,subName,catOf,jarOf,title,timing,defaultConfig,uid,isIn,sv,cur:cur(),buyName:buyName()});
 // opts: {color: category colour key, def: icon used when nothing is picked}
 function iconPicker(current,onPick,opts={}){
   const btn=k=>`<button type="button" class="ib" data-icon="${k}" aria-selected="${current===k}" aria-label="${esc(k.startsWith('u:')?(S.icons.find(i=>'u:'+i.id===k)?.name||''):k)}">${iconHTML(k)}</button>`;
@@ -1557,7 +1557,7 @@ function viewExpense(e){
     <div class="fgroup"><div class="amountin"><span class="num${isIn(e)?' pos':''}" style="font-size:36px;font-weight:700;color:${isIn(e)?'var(--pos)':'var(--ink)'}">${money(sv(e),true)}</span></div></div>
     <div class="fgroup">${row('類別',`${catIcon(c?.id,true,e.sub)} ${esc(c?.name||'')}・${esc(subName(e.sub))}`)}${row('名稱',esc(e.name))}${row('資產',e.asset?esc(assetOf(e.asset).name):'')}
       ${row(e.status==='due'?'截止日':'日期',slash(e.status==='due'?(e.due||e.date):e.date))}${row('使用期間',e.ps&&e.pe?`${slash(e.ps)} – ${slash(e.pe)}`:'')}
-      ${row(isIn(e)?'存到':'從哪裡扣',e.src===NONE?(isIn(e)?'':NONE_LABEL):esc(srcLabel(e.src)))}${row('付款方式',esc(e.method))}${row('週期',CYC[e.cycle]?.[0])}${row('狀態',e.status==='due'?'待繳':'')}
+      ${row(isIn(e)?'存到':'從哪裡扣',e.src===NONE?(isIn(e)?'':NONE_LABEL):esc(srcLabel(e.src)))}${row('付款方式',esc(e.method||''))}${row('狀態',e.status==='due'?'待繳':'')}
       ${row('備註',esc(e.note))}${S.fields.map(f=>row(esc(f),esc(e.extra?.[f]||''))).join('')}
       ${e.receipt?'<div class="f"><label>收據</label><button type="button" class="btn sm" id="vrc" style="margin-left:auto">查看</button></div>':''}</div>
     ${commentsBlock(e.id)}</div>`,root=>{
@@ -1583,18 +1583,25 @@ function pushCard(){
   else state=onHere?`<div class="row between"><span class="small" style="color:var(--accent);font-weight:600">這台裝置已開啟 ✓</span><span class="inline"><button class="btn sm ghost" data-act="pushtest">測試</button><button class="btn sm ghost" data-act="pushoff">關閉</button></span></div>`
     :`<button class="btn primary" data-act="pushon">在這台裝置開啟通知</button>`;
   const P={hour:9,types:{bills:true,jars:true},ledgers:{},...PUSH},types=P.types||{};
+  const onoff=(k,on)=>`<div class="seg" style="margin-left:auto"><button type="button" data-pt="${k}" data-v="1" aria-pressed="${on}">提醒</button><button type="button" data-pt="${k}" data-v="0" aria-pressed="${!on}">不要</button></div>`;
+  const logN=+types.log||0;
   const opts=devices||onHere?`<div class="fgroup">
-      <div class="f"><label for="phour">每天幾點提醒</label><select id="phour" data-title="每天幾點提醒">${[...Array(24)].map((_,h)=>`<option value="${h}"${+P.hour===h?' selected':''}>${pad(h)}:00</option>`).join('')}</select></div>
-      <div class="f"><label>帳單快到期</label><div class="seg" style="margin-left:auto"><button type="button" data-pt="bills" data-v="1" aria-pressed="${types.bills!==false}">提醒</button><button type="button" data-pt="bills" data-v="0" aria-pressed="${types.bills===false}">不要</button></div></div>
-      <div class="f"><label>存錢罐餘額不足</label><div class="seg" style="margin-left:auto"><button type="button" data-pt="jars" data-v="1" aria-pressed="${types.jars!==false}">提醒</button><button type="button" data-pt="jars" data-v="0" aria-pressed="${types.jars===false}">不要</button></div></div>
-      ${LEDGERS.map(l=>`<div class="f"><label class="ell" style="width:auto;flex:1">${esc(l.name)}</label><div class="seg"><button type="button" data-pl="${l.id}" data-v="1" aria-pressed="${P.ledgers?.[l.id]!==false}">包含</button><button type="button" data-pl="${l.id}" data-v="0" aria-pressed="${P.ledgers?.[l.id]===false}">不要</button></div></div>`).join('')}</div>
-    <div class="hint">每天在這個時間（${esc(Intl.DateTimeFormat().resolvedOptions().timeZone||'')}）檢查一次：固定帳單在「提前幾天提醒」的範圍內、待繳的紀錄、存錢罐低於提醒金額，有的話每本帳本送一則通知。${devices>1?`目前有 ${devices} 台裝置會收到。`:''}</div>`:'';
+      <div class="f"><label for="phour">每天幾點提醒</label><select id="phour" data-title="每天幾點提醒">${[...Array(24)].map((_,h)=>`<option value="${h}"${+P.hour===h?' selected':''}>${pad(h)}:00</option>`).join('')}</select></div></div>
+    <div class="label" style="margin-top:4px">要提醒什麼</div>
+    <div class="fgroup">
+      <div class="f"><label class="grow" style="width:auto">固定帳單快到期<span class="tiny muted" style="display:block">依每筆帳單的「提前幾天提醒」</span></label>${onoff('bills',types.bills!==false)}</div>
+      <div class="f"><label class="grow" style="width:auto">待繳的紀錄<span class="tiny muted" style="display:block">標成「待繳」、截止日快到或已過</span></label>${onoff('due',(types.due??types.bills)!==false)}</div>
+      <div class="f"><label class="grow" style="width:auto">存錢罐餘額不足<span class="tiny muted" style="display:block">低於每個罐子設定的提醒金額</span></label>${onoff('jars',types.jars!==false)}</div>
+      <div class="f col"><label>記帳提醒<span class="tiny muted" style="display:block;font-weight:400">太久沒有新紀錄就提醒你記帳</span></label><div class="seg">${[[0,'不要'],[3,'3 天'],[7,'7 天'],[14,'14 天'],[30,'30 天']].map(([n,l])=>`<button type="button" data-plog="${n}" aria-pressed="${logN===n}">${l}</button>`).join('')}</div></div></div>
+    ${LEDGERS.length>1?`<div class="label" style="margin-top:4px">要提醒哪些帳本</div><div class="fgroup">${LEDGERS.map(l=>`<div class="f"><label class="ell" style="width:auto;flex:1">${esc(l.name)}</label><div class="seg"><button type="button" data-pl="${l.id}" data-v="1" aria-pressed="${P.ledgers?.[l.id]!==false}">包含</button><button type="button" data-pl="${l.id}" data-v="0" aria-pressed="${P.ledgers?.[l.id]===false}">不要</button></div></div>`).join('')}</div>`:''}
+    <div class="hint">每天在這個時間（${esc(Intl.DateTimeFormat().resolvedOptions().timeZone||'')}）檢查一次，有需要提醒的事，每本帳本送一則通知。${logN?`記帳提醒：超過 ${logN} 天沒有新紀錄時提醒，之後每 ${logN} 天再提醒一次。`:''}${devices>1?`目前有 ${devices} 台裝置會收到。`:''}</div>`:'';
   return `<div class="card pad stack" style="gap:10px"><b>推播通知</b>${state}${opts}</div>`;
 }
 function bindPush(){
   const save=patch=>{PUSH={...PUSH,...patch};B.setPush(USER.uid,patch).catch(fail);renderSetup()};
   const h=document.getElementById('phour');if(h)h.onchange=()=>save({hour:+h.value,tz:Intl.DateTimeFormat().resolvedOptions().timeZone});
   document.querySelectorAll('[data-pt]').forEach(b=>b.onclick=()=>save({types:{...(PUSH.types||{}),[b.dataset.pt]:b.dataset.v==='1'}}));
+  document.querySelectorAll('[data-plog]').forEach(b=>b.onclick=()=>save({types:{...(PUSH.types||{}),log:+b.dataset.plog}}));
   document.querySelectorAll('[data-pl]').forEach(b=>b.onclick=()=>save({ledgers:{...(PUSH.ledgers||{}),[b.dataset.pl]:b.dataset.v==='1'}}));
 }
 async function pushOn(btn){
