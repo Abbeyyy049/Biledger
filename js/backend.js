@@ -174,7 +174,7 @@ export async function deleteLedger() { await clearAll(); await deleteDoc(ledgerR
    users/{uid}/meta/push: on, tokens {deviceToken: {ua, at}}, hour (0–23), tz, types {bills, jars}, ledgers {lid: false to leave out}
    The tokens are read by scripts/notify.mjs (GitHub Actions), which sends the daily reminders. */
 // Firebase console → 專案設定 → Cloud Messaging → 網路設定 → Web Push 憑證 → the public key
-export const VAPID_KEY = '';
+export const VAPID_KEY = 'BLZq7TpBZlG5cNXFmyhfX5wU8fKNxWBi-zpz_kWYBiw2rWFdYP74X1MTklc7IHBLeYRT7DaGQui3mg0tFjklNwE';
 export async function pushSupported() { try { return !!VAPID_KEY && 'serviceWorker' in navigator && await messagingSupported(); } catch (e) { return false; } }
 export async function enablePush(uid, settings) {
   const reg = await navigator.serviceWorker.register('sw.js'); await navigator.serviceWorker.ready;
