@@ -531,7 +531,7 @@ function renderChart(){
       <select id="cmode" data-title="怎麼算月份" class="sel">${[['service','按使用期間'],['paid','按付款日']].map(([v,l])=>`<option value="${v}"${C.mode===v?' selected':''}>${l}</option>`).join('')}</select>
       <select id="crange" data-title="時間範圍" class="sel">${[['12','近 12 個月'],['24','近 24 個月'],['all','全部']].map(([v,l])=>`<option value="${v}"${String(C.range)===v?' selected':''}>${l}</option>`).join('')}</select>
     </div>
-    <div class="filters" style="padding-top:0">${pickedChips}<button class="chip addchip" data-act="cpick">＋ 選擇項目</button></div>
+    <div class="filters" style="padding-top:0;flex-wrap:wrap">${pickedChips}<button class="chip addchip" data-act="cpick">＋ 選擇項目</button></div>
     ${series.length?`<div class="card pad stack" style="gap:6px">
       <div class="chartwrap" id="cw"></div>
       <div class="tiny faint">${C.mode==='service'?'按使用期間：帳單金額平均分到它涵蓋的月份':'按付款日：金額算在付款的月份'}・圖上是金額大小</div>
@@ -1063,7 +1063,7 @@ function renderSetup(){
       ${flags.length&&canEdit()?`<div class="card"><div class="srow"><b class="grow">匯入資料確認（${flags.length}）</b></div>
       ${flags.map(e=>`<button class="item" data-act="edit" data-id="${e.id}"><span class="grow"><b class="ell" style="display:block">${esc(withAsset(title(e),e.asset))}</b><span class="tiny muted">${esc(e.flag)}</span></span><span class="muted">›</span></button>`).join('')}</div>`:''}`;
   }
-  main.innerHTML=topbar('設定','',gearBtn())+`<div class="stack"><div class="seg" role="tablist" style="align-self:flex-start">${tabs.map(([k,l])=>`<button data-act="stab" data-v="${k}" aria-pressed="${setupTab===k}">${l}</button>`).join('')}</div>${body}</div>`;
+  main.innerHTML=topbar('設定','',gearBtn())+`<div class="stack"><div class="seg fill" role="tablist">${tabs.map(([k,l])=>`<button data-act="stab" data-v="${k}" aria-pressed="${setupTab===k}">${l}</button>`).join('')}</div>${body}</div>`;
   if(setupTab==='ledger')bindLedgerSettings();
   if(setupTab==='prefs')bindPush();
   const bf=document.getElementById('bankfile');if(bf)bf.onchange=ev=>{const f=ev.target.files[0];ev.target.value='';if(f)bankImport(f)};
@@ -1729,7 +1729,7 @@ async function bankImport(file,jarHint){
   openSheet('匯入銀行明細',`<div class="stack">
     <div class="fgroup"><div class="f"><label for="bkjar">這是哪個帳戶</label><select id="bkjar" data-title="這份明細是哪個帳戶">${S.jars.map(j=>`<option value="${j.id}"${j.id===jar?' selected':''}>${esc(j.name)}</option>`).join('')}<option value=""${jar?'':' selected'}>不對應存錢罐</option></select></div></div>
     <div class="hint">選這個銀行帳戶對應的存錢罐：支出會從罐子扣、收入存進罐子，罐子餘額就會跟銀行一致。標成「存錢罐轉帳」的是自己帳戶之間搬錢，不算收入或支出。</div>
-    <div class="seg" id="bkf" style="align-self:flex-start"></div>
+    <div class="seg wrap" id="bkf"></div>
     <div class="card list" id="bklist"></div>
     <div id="bkpick" hidden></div></div>`,root=>{
     const $=q=>root.querySelector(q);

@@ -509,3 +509,25 @@ details.adv[open] summary::after{transform:rotate(90deg)}
 .bkr .btn{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bkr .btn .cic.s{width:18px;height:18px}.bkr .btn .cic.s svg{width:11px;height:11px}
 .btn.warnb{background:var(--warn-soft);color:var(--warn)}
+/* segmented controls never wrap onto two lines: they keep their width and the label beside them wraps instead;
+   a control wider than the screen scrolls sideways */
+.seg{flex-wrap:nowrap;max-width:100%;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.seg::-webkit-scrollbar{display:none}
+.seg button{flex:none;white-space:nowrap}
+.seg button[aria-pressed="true"]{box-shadow:0 1px 4px color-mix(in srgb,var(--accent) 35%,transparent)}
+.f>.seg,.f>.inline,.f>.btn{flex:none}
+.f>label.grow{flex:1 1 auto;min-width:0}
+.btn,.chip,.pill{white-space:nowrap}
+/* a row with a label and a choice: the choice drops under the label when they don't fit side by side */
+.f:has(>.seg){flex-wrap:wrap;row-gap:8px}
+.f>label.grow{flex:1 1 8em}
+/* choice lists of any length (which jar, how often…): separate pills that wrap onto more lines */
+.f.col>.seg,.seg.wrap{flex-wrap:wrap;overflow:visible;background:none;padding:0;gap:6px;max-width:none}
+.f.col>.seg button,.seg.wrap button{background:var(--surface2)}
+.f.col>.seg button[aria-pressed="true"],.seg.wrap button[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink)}
+/* fixed tab rows (settings): equal widths across the screen */
+.seg.fill{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);width:100%;max-width:560px}
+.seg.fill button{padding-inline:2px}
+/* short field labels (付款日、每天幾點提醒…) stay on one line; the value beside them shrinks instead */
+.f>label:not(.grow){flex:none;white-space:nowrap}
+.f>.fsel{min-width:0;flex:1 1 auto;justify-content:flex-end}
