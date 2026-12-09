@@ -1,6 +1,8 @@
 import * as B from './backend.js';
 import { exportWorkbook, parseWorkbook, exportMonthReport } from './excel.js';
 import { GROUPS, svg as isvg, hasIcon } from './icons.js';
+import { initLock, showLock, lockCfg, lockOn, setPin, checkPin, setLockOpt, clearLock, bioAvailable, bioRegister, keypad } from './lock.js';
+initLock(()=>B.logout());
 
 const ICON = {
   gear:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
@@ -1342,7 +1344,7 @@ function renderSetup(){
       <div class="hint">提醒會顯示在首頁的「接下來要繳」。要收到 iPhone 推播通知，到「設定 → 偏好 → 推播通知」開啟。</div>`;
   } else if(setupTab==='prefs'){
     loadFonts(Object.keys(FONTS));
-    body=pushCard()+`<button class="card pad row" data-act="guide" style="text-align:left"><span class="dot">${ICON.pick}</span><span class="grow"><b>使用說明</b><span class="tiny muted" style="display:block">再看一次第一次打開時的介紹${isIOS()?'・加入主畫面的步驟':''}</span></span><span class="muted">›</span></button>
+    body=lockCard()+pushCard()+`<button class="card pad row" data-act="guide" style="text-align:left"><span class="dot">${ICON.pick}</span><span class="grow"><b>使用說明</b><span class="tiny muted" style="display:block">再看一次第一次打開時的介紹${isIOS()?'・加入主畫面的步驟':''}</span></span><span class="muted">›</span></button>
       ${isIOS()?'<button class="btn ghost sm" data-act="a2hs" style="align-self:flex-start">iPhone／iPad 加入主畫面的步驟</button>':''}
       <div class="card"><div class="srow"><b class="grow">字體</b></div>${Object.entries(FONTS).map(([k,[n,fam]])=>`<button class="item" data-act="font" data-id="${k}" style="font-family:${fam?`'${fam}',`:''}${BASE_UI.replace(/"/g,"'")}">
         <span class="chk${(PREFS.font||'system')===k?' on':''}" style="border-radius:50%">${(PREFS.font||'system')===k?ICON.check:''}</span>
@@ -1378,7 +1380,7 @@ function renderSetup(){
   }
   main.innerHTML=topbar('設定','',gearBtn())+`<div class="stack"><div class="seg fill" role="tablist">${tabs.map(([k,l])=>`<button data-act="stab" data-v="${k}" aria-pressed="${setupTab===k}">${l}</button>`).join('')}</div>${body}</div>`;
   if(setupTab==='ledger')bindLedgerSettings();
-  if(setupTab==='prefs')bindPush();
+  if(setupTab==='prefs'){bindPush();bindLock()}
   const bf=document.getElementById('bankfile');if(bf)bf.onchange=ev=>{const f=ev.target.files[0];ev.target.value='';if(f)bankImport(f)};
   const imp=document.getElementById('impfile');if(imp)imp.onchange=ev=>{const f=ev.target.files[0];if(f)importFlow(f,document.getElementById('impwrap'))};
   const fu=document.getElementById('fontup');if(fu)fu.onchange=async ev=>{const f=ev.target.files[0];if(!f)return;document.getElementById('fontmsg').textContent='讀取中…';
@@ -1478,6 +1480,7 @@ document.addEventListener('click',ev=>{
     imports:()=>importsSheet(),
     fontdel:async()=>{await IDB.del('font').catch(()=>{});CUSTOM_FONT=null;if(PREFS.font==='custom'){PREFS.font='system';B.setPrefs(USER.uid,{font:'system'})}applyFont(PREFS.font);renderSetup()},
     logout:()=>B.logout(),
+    lockset:()=>pinSheet('set'), lockoff:()=>pinSheet('off'), locknow:()=>showLock(()=>B.logout()),
     linkp:()=>B.linkProvider(id).then(()=>{toast('已連結');renderSetup()}).catch(e=>toast(e.message)),
     exportx:()=>doExport(),
     icloud:()=>cloudBackup(),
@@ -2391,6 +2394,48 @@ function onboarding(){
 let PUSH=null, PUSH_OK=null; // saved settings for this person; whether this browser can receive pushes
 const isIOS=()=>/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
 const isInstalled=()=>matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
+/* ---------- App 鎖 (js/lock.js): passcode / Face ID on this device ---------- */
+let BIO_OK=null;
+const LOCK_AFTER=[[0,'立即'],[1,'1 分鐘'],[5,'5 分鐘'],[15,'15 分鐘'],[60,'1 小時']];
+function lockCard(){
+  if(BIO_OK===null)bioAvailable().then(ok=>{BIO_OK=ok;if(tab==='setup'&&setupTab==='prefs')renderSetup()});
+  const c=lockCfg();
+  if(!lockOn())return `<div class="card"><div class="srow"><span class="grow"><b>App 鎖</b><span class="tiny muted" style="display:block">打開比記本時要輸入密碼${BIO_OK?'或用 Face ID／Touch ID':''}，只在這台裝置</span></span><button class="btn sm primary" data-act="lockset">設定密碼</button></div></div>`;
+  return `<div class="card"><div class="srow"><span class="grow"><b>App 鎖</b><span class="tiny muted" style="display:block">已開啟・${c.len||4} 位數密碼，只在這台裝置</span></span><button class="btn sm ghost" data-act="locknow">現在上鎖</button></div>
+    <div class="srow"><span class="grow">離開多久後上鎖</span><select id="lkafter" style="width:auto">${LOCK_AFTER.map(([v,l])=>`<option value="${v}"${(c.after??1)===v?' selected':''}>${l}</option>`).join('')}</select></div>
+    ${BIO_OK?`<div class="srow"><span class="grow">Face ID／Touch ID</span><div class="seg" id="lkbio"><button type="button" data-v="0" aria-pressed="${!c.bio}">關</button><button type="button" data-v="1" aria-pressed="${!!c.bio}">開</button></div></div>`:''}
+    <div class="srow"><button class="btn sm ghost" data-act="lockset">更改密碼</button><span class="grow"></span><button class="btn sm danger" data-act="lockoff">關閉 App 鎖</button></div></div>`;
+}
+function bindLock(){
+  const a=document.getElementById('lkafter');if(a)a.onchange=()=>{setLockOpt({after:+a.value});toast('已更新')};
+  document.querySelectorAll('#lkbio [data-v]').forEach(b=>b.onclick=async()=>{
+    if(b.dataset.v==='1'){try{await bioRegister();toast('已開啟 Face ID／Touch ID')}catch(e){toast('沒有開啟：'+(e.name==='NotAllowedError'?'已取消':e.message))}}
+    else{setLockOpt({bio:null});toast('已關閉 Face ID／Touch ID')}
+    renderSetup()});
+}
+// ask for the passcode twice (and the old one first when changing or turning it off)
+function pinSheet(mode){
+  const old=lockOn();let len=lockCfg()?.len||4,step=old?'old':'new',first='';
+  openSheet(mode==='off'?'關閉 App 鎖':old?'更改密碼':'設定密碼',`<div class="lkset"><b id="pst"></b><div class="seg" id="plen"><button type="button" data-l="4">4 位數</button><button type="button" data-l="6">6 位數</button></div><div id="phost"></div>
+    <div class="hint">密碼只存在這台裝置。忘記的話，登出再重新登入帳號就能重設，資料不會不見。</div></div>`,root=>{
+    const $=q=>root.querySelector(q);
+    const draw=(msg,bad)=>{
+      $('#pst').textContent=step==='old'?'輸入目前的密碼':step==='new'?'輸入新密碼':'再輸入一次';
+      $('#plen').hidden=step!=='new';root.querySelectorAll('#plen [data-l]').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.l===len));
+      const kp=keypad($('#phost'),step==='old'?(lockCfg()?.len||4):len,async pin=>{
+        if(step==='old'){if(!await checkPin(pin)){draw('密碼不對',true);return}
+          if(mode==='off'){clearLock();closeSheet();renderSetup();toast('已關閉 App 鎖');return}
+          step='new';draw();return}
+        if(step==='new'){first=pin;step='again';draw();return}
+        if(pin!==first){step='new';draw('兩次不一樣，再輸入一次',true);return}
+        await setPin(pin);closeSheet();renderSetup();toast(old?'已更改密碼':'已開啟 App 鎖');
+      });
+      if(msg)kp.msg(msg,bad);
+    };
+    root.querySelectorAll('#plen [data-l]').forEach(b=>b.onclick=()=>{len=+b.dataset.l;draw()});
+    draw();
+  });
+}
 function pushCard(){
   if(PUSH===null||PUSH_OK===null){Promise.all([B.getPush(USER.uid),B.pushSupported()]).then(([p,ok])=>{PUSH=p;PUSH_OK=ok;if(tab==='setup'&&setupTab==='prefs')renderSetup()});
     return '<div class="card pad"><div class="spin"></div></div>'}

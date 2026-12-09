@@ -565,3 +565,23 @@ details.adv[open] summary::after{transform:rotate(90deg)}
 .picktray .pbatch{max-width:728px;margin:8px auto 0;gap:8px;pointer-events:auto}
 .picktray .pbatch .btn{background:var(--ink);color:var(--bg);padding:10px;box-shadow:var(--shadow)}
 .picktray .pbatch .btn[data-act=pickdel]{color:var(--neg)}
+/* App 鎖 */
+html.locked .shell,html.locked #sheetroot,html.locked #pickroot,html.locked .toast,html.locked #gate{visibility:hidden}
+.lockscr{position:fixed;inset:0;z-index:1000;background:var(--bg);display:flex;align-items:center;justify-content:center;padding:max(24px,env(safe-area-inset-top)) 24px max(24px,env(safe-area-inset-bottom))}
+.lkbox,.lkset{display:flex;flex-direction:column;align-items:center;gap:14px;width:100%;max-width:320px;margin:0 auto}
+.lkic{width:56px;height:56px;border-radius:50%;background:var(--accent-soft);color:var(--accent);display:flex;align-items:center;justify-content:center}
+.lkic svg{width:28px;height:28px}
+.lkdots{display:flex;gap:14px;justify-content:center;margin:6px 0}
+.lkdots i{width:13px;height:13px;border-radius:50%;border:2px solid var(--ink);opacity:.5}
+.lkdots i.on{background:var(--ink);opacity:1}
+.lkdots.shake{animation:lkshake .35s}
+@keyframes lkshake{20%,60%{transform:translateX(-8px)}40%,80%{transform:translateX(8px)}}
+.lkmsg{min-height:18px;font-size:13px;color:var(--neg);text-align:center}
+.lkpad{display:grid;grid-template-columns:repeat(3,72px);gap:14px 22px;justify-content:center}
+.lkpad button{width:72px;height:72px;border-radius:50%;border:0;background:var(--surface2);color:var(--ink);font:inherit;font-size:26px;font-weight:500;cursor:pointer}
+.lkpad button:active{background:var(--line)}
+.lkpad button[data-n=del]{background:none;font-size:22px}
+.lkpad .lkbio{background:none;color:var(--accent)}
+.lkpad .lkbio svg{width:30px;height:30px}
+.lkforgot{border:0;background:none;color:var(--link);font:inherit;font-size:14px;margin-top:6px;cursor:pointer}
+#phost{width:100%}
