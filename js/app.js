@@ -88,7 +88,7 @@ const DEFAULT_CATS=[
   {id:'misc',name:'其他',subs:[['other','其他']]},
   {id:'income',name:'收入',kind:'in',subs:[['salary','薪資'],['rentin','租金收入'],['interest','利息／股息'],['refund','退款'],['gift','紅包／贈與'],['otherin','其他收入']]},
 ];
-const CFG_KEYS=['folders','assets','cats','methods','fields','jars','bills','buffer','currency','fyStart','budget','lastBackup','bankRules','bankImports'];
+const CFG_KEYS=['folders','assets','cats','methods','fields','jars','bills','buffer','currency','fyStart','budget','lastBackup','bankRules','bankImports','defAsset'];
 function defaultConfig(){
   return {v:4,folders:[{id:'f_me',name:'個人'}],assets:[],
     cats:DEFAULT_CATS.map(c=>({...c,subs:c.subs.map(([id,name])=>({id,name}))})),
@@ -1073,10 +1073,12 @@ const PERIOD_SUBS=new Set(['subscr','rent','mortgage','bodycorp','council','rego
 const periodAuto=(sub,cat)=>['util','ins'].includes(cat)||PERIOD_SUBS.has(sub);
 const wantsPeriod=(asset,sub)=>{const p=subMap()[sub]?.period;return typeof p==='boolean'?p:!!billCycle(asset,sub)||periodAuto(sub,catOf(sub)?.id)};
 function lastOf(asset,sub,except){return paid().filter(e=>e.asset===asset&&e.sub===sub&&e.id!==except).sort((a,b)=>a.date<b.date?-1:1).at(-1)}
+// asset picked for a new record: the one set in 設定 → 資產 (or none), otherwise the last one used
+function defAsset(last){const d=S.defAsset;if(d==='-')return '';if(d&&S.assets.some(a=>a.id===d&&!a.archived))return d;return last?.asset||S.assets.find(a=>!a.archived)?.id||''}
 function expenseForm(e,preset){
   const isNew=!e;
   const lastNew=S.expenses.filter(x=>x.status==='paid').sort((a,b)=>a.date<b.date?-1:1).at(-1);
-  e=e?{...e,extra:{...(e.extra||{})}}:{id:uid('e'),name:'',asset:lastNew?.asset||S.assets.find(a=>!a.archived)?.id||'',date:TODAY,amount:'',sub:lastNew?.sub||S.cats.find(c=>c.subs.length)?.subs[0]?.id||'',src:S.jars[0]?.id||NONE,note:'',ps:'',pe:'',status:'paid',due:'',extra:{},...(preset||{})};
+  e=e?{...e,extra:{...(e.extra||{})}}:{id:uid('e'),name:'',asset:defAsset(lastNew),date:TODAY,amount:'',sub:lastNew?.sub||S.cats.find(c=>c.subs.length)?.subs[0]?.id||'',src:S.jars[0]?.id||NONE,note:'',ps:'',pe:'',status:'paid',due:'',extra:{},...(preset||{})};
   const orig=isNew?null:S.expenses.find(x=>x.id===e.id);
   let kind=isInSub(e.sub)?'in':'out';
   const srcs=[...S.jars.map(j=>[j.id,j.name]),[NONE,NONE_LABEL]];
@@ -1233,7 +1235,11 @@ function renderSetup(){
   let body='';
   if(setupTab==='ledger'){body=ledgerSettings();
   } else if(setupTab==='assets'){
-    body=`<div class="hint">點資產可以改名稱、暱稱、圖示、分組，或封存、刪除。</div>`+S.folders.map(f=>{const as=S.assets.filter(a=>a.folder===f.id);
+    const dsel=S.defAsset==='-'||S.assets.some(a=>a.id===S.defAsset&&!a.archived)?S.defAsset:'';
+    body=`<div class="card pad stack" style="gap:8px"><b>記一筆時預設資產</b><select data-edit="defasset" data-id="" data-title="記一筆時預設資產" style="width:100%">
+      <option value=""${!dsel?' selected':''}>上次用的</option><option value="-"${dsel==='-'?' selected':''}>不指定資產</option>
+      ${S.folders.map(f=>{const as=S.assets.filter(a=>a.folder===f.id&&!a.archived);return as.length?`<optgroup label="${esc(f.name)}">${as.map(a=>`<option value="${a.id}"${a.id===dsel?' selected':''}>${esc(a.name)}</option>`).join('')}</optgroup>`:''}).join('')}</select></div>
+      <div class="hint">點資產可以改名稱、暱稱、圖示、分組，或封存、刪除。</div>`+S.folders.map(f=>{const as=S.assets.filter(a=>a.folder===f.id);
       return `<div class="card"><div class="srow"><b class="grow">${esc(f.name)}</b><button class="btn sm ghost" data-act="editfolder" data-id="${f.id}">編輯分組</button></div>
       ${as.map(a=>`<button class="item" data-act="editasset" data-id="${a.id}" style="${a.archived?'opacity:.55':''}">${assetIcon(a.kind)}<span class="grow"><span class="ell" style="display:block;font-weight:600">${esc(a.name)}</span>${a.nick?`<span class="tiny muted">${esc(a.nick)}</span>`:''}</span>${a.archived?'<span class="pill">已封存</span>':''}<span class="faint">›</span></button>`).join('')}
       <button class="item" data-act="newasset" data-id="${f.id}"><span class="cic" style="--k:var(--accent)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span><span class="grow" style="color:var(--accent);font-weight:600">新增資產</span></button></div>`}).join('')+
@@ -1308,6 +1314,7 @@ function setupEdit(el){
   if(k==='folder')S.folders.find(f=>f.id===id).name=v||'未命名';
   if(k==='asset')S.assets.find(a=>a.id===id).name=v||'未命名';
   if(k==='nick')S.assets.find(a=>a.id===id).nick=v;
+  if(k==='defasset'){S.defAsset=v;toast(v?'已設定預設資產':'改回用上次的資產')}
   if(k==='move'){S.assets.find(a=>a.id===id).folder=v;renderSetup()}
   if(k==='cat')S.cats.find(c=>c.id===id).name=v||'未命名';
   if(k==='sub')sub().name=v||'未命名';
