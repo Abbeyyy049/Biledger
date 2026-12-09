@@ -562,3 +562,6 @@ details.adv[open] summary::after{transform:rotate(90deg)}
 .rcx{position:absolute;top:-6px;right:-6px;width:22px;height:22px;border-radius:50%;border:none;background:var(--ink);color:var(--bg);font-size:14px;line-height:22px;padding:0;cursor:pointer}
 .rcnav{margin-top:10px}
 .rcbody a{text-decoration:none}
+.picktray .pbatch{max-width:728px;margin:8px auto 0;gap:8px;pointer-events:auto}
+.picktray .pbatch .btn{background:var(--ink);color:var(--bg);padding:10px;box-shadow:var(--shadow)}
+.picktray .pbatch .btn[data-act=pickdel]{color:var(--neg)}

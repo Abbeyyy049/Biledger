@@ -635,7 +635,7 @@ function renderList(keepFocus){
     <div class="card sumbar"><div><div class="label">篩選結果合計</div><div class="tiny faint">${rows.length} 筆${F.pick?'・點選項目來勾選':''}</div></div><div class="v num">${money(net(rows),true)}</div></div>
     ${rows.length?Object.entries(groups).map(([m,es])=>`<div><div class="gh"><span>${m.slice(0,4)} 年 ${+m.slice(5)} 月</span><span class="num">${money(net(es),true)}</span></div><div class="card list">${es.map(e=>expRow(e,F.pick)).join('')}</div></div>`).join(''):'<div class="card empty">沒有符合條件的開銷</div>'}
   </div>
-  ${F.pick?`<div class="picktray"><div class="card sumbar"><div><div class="tiny muted">已勾選 ${selRows.length} 筆</div><div class="v num">${money(net(selRows),true)}</div></div><div class="inline"><button class="btn sm" data-act="pickall">全選這些</button><button class="btn sm" data-act="pickclear">清除</button></div></div></div>`:''}`;
+  ${F.pick?`<div class="picktray"><div class="card sumbar"><div><div class="tiny muted">已勾選 ${selRows.length} 筆</div><div class="v num">${money(net(selRows),true)}</div></div><div class="inline"><button class="btn sm" data-act="pickall">全選這些</button><button class="btn sm" data-act="pickclear">清除</button></div></div>${selRows.length&&canEdit()?'<div class="row pbatch"><button class="btn sm grow" data-act="pickedit">批次修改</button><button class="btn sm grow" data-act="pickdel">刪除</button></div>':''}</div></div>`:''}`;
   const q=document.getElementById('q');
   q.oninput=()=>{F.q=q.value;renderList(true)};
   if(keepFocus){q.focus();q.setSelectionRange(q.value.length,q.value.length)}
@@ -1209,6 +1209,47 @@ function expenseForm(e,preset){
     if(isNew)setTimeout(()=>$('#xa').focus(),250);
   },{label:'儲存',id:'xsave'});
 }
+/* ---------- 批次修改／刪除: records ticked in the list ---------- */
+// every field starts at 不改 (leave as is); only the ones changed are written. One 復原 puts all of them back.
+function batchEdit(list){
+  if(!list.length)return;const K='__keep',keep=`<option value="${K}" selected>不改</option>`;
+  const seg=(id,opts)=>`<div class="seg" id="${id}" style="margin-left:auto"><button type="button" data-v="${K}" aria-pressed="true">不改</button>${opts.map(([v,l])=>`<button type="button" data-v="${v}" aria-pressed="false">${l}</button>`).join('')}</div>`;
+  openSheet(`批次修改 ${list.length} 筆`,`<div class="form">
+    <div class="hint">只會改你有動到的欄位，其他保留原本的。</div>
+    <div class="fgroup">
+      <div class="f"><label for="bsub">類別</label><select id="bsub" data-title="類別">${keep}${subOptions('')}</select></div>
+      <div class="f"><label for="bas">資產</label><select id="bas" data-title="資產">${keep}${assetOptions(null).replace(' selected','')}</select></div>
+      <div class="f"><label for="bsrc">存錢罐</label><select id="bsrc" data-title="存錢罐">${keep}${S.jars.map(j=>`<option value="${j.id}">${esc(j.name)}</option>`).join('')}<option value="${NONE}">${NONE_LABEL}</option></select></div>
+      <div class="f"><label for="bdate">日期</label><input id="bdate" type="date" placeholder="不改"></div>
+      <div class="f"><label for="bname">名稱</label><input id="bname" type="text" placeholder="不改"></div>
+    </div>
+    <div class="fgroup">
+      <div class="f"><label>狀態</label>${seg('bst',[['paid','已付'],['due','待繳']])}</div>
+      <div class="f"><label>記入收支</label>${seg('bnc',[['0','記入'],['1','不記入']])}</div>
+    </div></div>`,root=>{
+    const $=q=>root.querySelector(q),val={bst:K,bnc:K};
+    ['bst','bnc'].forEach(id=>root.querySelectorAll(`#${id} [data-v]`).forEach(b=>b.onclick=()=>{val[id]=b.dataset.v;root.querySelectorAll(`#${id} [data-v]`).forEach(x=>x.setAttribute('aria-pressed',x===b))}));
+    syncSelects(root);
+    $('#bok').onclick=()=>{
+      const sub=$('#bsub').value,as=$('#bas').value,src=$('#bsrc').value,d=$('#bdate').value,nm=$('#bname').value.trim();
+      if(sub===K&&as===K&&src===K&&!d&&!nm&&val.bst===K&&val.bnc===K){toast('沒有要改的欄位');return}
+      const before=list.map(e=>[e,clean(e)]);
+      list.forEach(e=>{
+        if(sub!==K)e.sub=sub;if(as!==K)e.asset=as;if(src!==K)e.src=src;if(d)e.date=d;if(nm)e.name=nm;
+        if(val.bst!==K)e.status=val.bst;if(val.bnc==='1')e.nc=true;else if(val.bnc==='0')delete e.nc;
+        e.due=e.status==='due'?(d||e.due||e.date):'';
+        B.putExpense(clean(e)).catch(fail)});
+      closeSheet();rerender();
+      undoToast(`已修改 ${list.length} 筆`,()=>{before.forEach(([e,o])=>{Object.keys(e).forEach(k=>delete e[k]);Object.assign(e,o);B.putExpense(clean(e)).catch(fail)});rerender();toast('已復原')});
+    };
+  },{label:'套用',id:'bok'});
+}
+function batchDelete(list){
+  if(!list.length)return;const t=Date.now();
+  list.forEach(e=>{e.deleted=t;B.putExpense(clean(e)).catch(fail)});
+  const ids=new Set(list.map(e=>e.id));S.expenses=S.expenses.filter(x=>!ids.has(x.id));S.trash=[...(S.trash||[]),...list];F.sel.clear();rerender();
+  undoToast(`已刪除 ${list.length} 筆，可以在「最近刪除」救回`,()=>{list.forEach(e=>{delete e.deleted;if(!S.expenses.includes(e))S.expenses.push(e);B.putExpense(clean(e)).catch(fail)});S.trash=S.trash.filter(x=>!ids.has(x.id));rerender();toast('已救回')});
+}
 /* ---------- 最近刪除: deleted records can be brought back for 30 days ---------- */
 const TRASH_DAYS=30;
 function trashExpense(e){
@@ -1406,6 +1447,8 @@ document.addEventListener('click',ev=>{
     pickmode:()=>{F.pick=!F.pick;if(!F.pick)F.sel.clear();rerender()},
     pickall:()=>{filtered().forEach(e=>F.sel.add(e.id));rerender()},
     pickclear:()=>{F.sel.clear();rerender()},
+    pickedit:()=>{if(canEdit())batchEdit(S.expenses.filter(e=>F.sel.has(e.id)))},
+    pickdel:()=>{if(canEdit())batchDelete(S.expenses.filter(e=>F.sel.has(e.id)))},
     assetlist:()=>{F.asset=id;F.cat='all';F.period='year';F.q='';go('list')},
     request:()=>requestSheet(id||curJar), deposit:()=>moveForm(null,'in',id||curJar), xfer:()=>xferForm(null,id||curJar), adjust:()=>moveForm(null,'out',id||curJar),
     editmove:()=>{if(!canEdit())return;const m=S.moves.find(x=>x.id===id);m?.xfer?xferForm(m.xfer):moveForm(m)},
