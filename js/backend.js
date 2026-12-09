@@ -246,7 +246,7 @@ export async function ledgerSnapshot(id) {
   return { cfg: cfg.exists() ? cfg.data() : {}, expenses: live(ex), moves: live(mv) };
 }
 export const putExpense = e => setDoc(doc(col('expenses'), e.id), e);
-export const delExpense = id => Promise.all([deleteDoc(doc(col('expenses'), id)), deleteDoc(doc(col('receipts'), id))]);
+export const delExpense = (id, files = []) => Promise.all([deleteDoc(doc(col('expenses'), id)), ...[...new Set([id, ...files])].map(k => deleteDoc(doc(col('receipts'), k)))]);
 export const putMove = m => setDoc(doc(col('moves'), m.id), m);
 export const delMove = id => deleteDoc(doc(col('moves'), id));
 export const putIcon = (id, ic) => setDoc(doc(col('icons'), id), ic);

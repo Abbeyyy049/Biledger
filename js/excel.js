@@ -135,7 +135,7 @@ export async function exportWorkbook(X) {
   ex.forEach((e, i) => {
     const income = X.isIn(e), per = e.ps && e.pe ? `${e.ps.replace(/-/g, '/')} – ${e.pe.slice(5).replace('-', '/')}` : '';
     bodyRow(ws, first + i, DC, [utc(e.date), income ? '收入' : '支出', cName(e.sub), X.subName(e.sub), e.name || '', aName(e.asset), income ? +e.amount : null, income ? null : +e.amount,
-      jarName(e), e.rb ? (e.rb.done ? '已報銷' : '待收回報銷') : e.status === 'paid' ? '已付' : '待繳', e.note || '', ...(hasPeriod ? [per] : []), ...fields.map(f => e.extra?.[f] || ''), ...(hasRcpt ? [e.receipt ? '有' : ''] : [])], i, FMT);
+      jarName(e), e.rb ? (e.rb.done ? '已報銷' : '待收回報銷') : e.status === 'paid' ? '已付' : '待繳', e.note || '', ...(hasPeriod ? [per] : []), ...fields.map(f => e.extra?.[f] || ''), ...(hasRcpt ? [e.files?.length > 1 ? e.files.length + ' 個' : e.receipt ? '有' : ''] : [])], i, FMT);
   });
   ws.getCell('F3').value = '篩選後合計'; ws.getRow(3).height = 20; ws.getCell('F3').font = font({ bold: true }); ws.getCell('F3').alignment = { horizontal: 'right' };
   [['G3', `SUBTOTAL(109,G${first}:G${last})`, inc(ex)], ['H3', `SUBTOTAL(109,H${first}:H${last})`, out(ex)]].forEach(([a, f, v]) => { const c = ws.getCell(a); c.value = { formula: f, result: v }; c.font = font({ bold: true }); c.numFmt = FMT.money; c.border = { bottom: { style: 'thin', color: { argb: C.head } } }; });
@@ -474,7 +474,7 @@ export async function exportMonthReport(X, R) {
   d.getCell('H1').value = '淨額'; d.getCell('H1').font = { name: FONT, bold: true }; d.getCell('H1').alignment = { horizontal: 'right' };
   header(d, 2, cols);
   R.rows.forEach((e, i) => { const row = first + i;
-    [utc(e.date), e.asset, e.cat, e.sub, e.name, e.inc ? e.amount : null, e.inc ? null : e.amount, e.jar, e.note, e.receipt ? '有' : '', e.comments].forEach((v, j) => {
+    [utc(e.date), e.asset, e.cat, e.sub, e.name, e.inc ? e.amount : null, e.inc ? null : e.amount, e.jar, e.note, e.receipt > 1 ? e.receipt + ' 個' : e.receipt ? '有' : '', e.comments].forEach((v, j) => {
       const c = d.getCell(row, j + 1); c.value = v; cellStyle(c, j === 0 ? DATE : (j === 5 || j === 6) ? MONEY : null, { center: [0, 9].includes(j) }); if (i % 2) c.fill = fill(C.band); if (j === 10 || j === 8) c.alignment = { wrapText: true, vertical: 'top' }; }); });
   d.autoFilter = { from: { row: 2, column: 1 }, to: { row: last, column: cols.length } };
 

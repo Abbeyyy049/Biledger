@@ -825,8 +825,8 @@ async function exportReport(){
   try{
     let photos=[];
     if(RP.photos){
-      for(const e of R.rows.filter(x=>x.receipt)){
-        const r=await B.getReceipt(e.id).catch(()=>null);if(!r)continue;
+      for(const e of R.rows)for(const it of rcList(e)){
+        const r=await B.getReceipt(it.k).catch(()=>null);if(!r)continue;
         if(r.type==='application/pdf'){photos.push({e,pdf:r.name});continue}
         const size=await new Promise(ok=>{const im=new Image();im.onload=()=>ok({w:im.naturalWidth,h:im.naturalHeight});im.onerror=()=>ok({w:800,h:600});im.src=r.data});
         photos.push({e,data:r.data,...size});
@@ -835,7 +835,7 @@ async function exportReport(){
     const X=xctx();
     const blob=await exportMonthReport(X,{...R,photos:photos.map(p=>({date:p.e.date,name:withAsset(title(p.e),p.e.asset),amount:sv(p.e),data:p.data,w:p.w,h:p.h,pdf:p.pdf})),
       rows:R.rows.map(e=>({date:e.date,asset:e.asset?assetOf(e.asset).name:'',cat:catOf(e.sub)?.name||'',sub:subName(e.sub),name:e.name||subName(e.sub),inc:isIn(e),amount:+e.amount,
-        jar:e.src===NONE?'':srcLabel(e.src),method:e.method||'',note:e.note||'',receipt:!!e.receipt,comments:(S.comments||[]).filter(c=>c.exp===e.id).map(c=>`${c.name||''}：${c.text}`).join('\n')})),
+        jar:e.src===NONE?'':srcLabel(e.src),method:e.method||'',note:e.note||'',receipt:rcList(e).length,comments:(S.comments||[]).filter(c=>c.exp===e.id).map(c=>`${c.name||''}：${c.text}`).join('\n')})),
       due:R.due.map(e=>({date:e.due||e.date,name:withAsset(title(e),e.asset),amount:+e.amount})),next:R.next.map(o=>({date:o.date,name:withAsset(subName(o.b.sub),o.b.asset),amount:o.amount,inc:o.inc}))});
     const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=`${LEDGER?.name||'Biledger'}_月報_${RP.month}.xlsx`;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},4000);
   }catch(e){console.error(e);toast('匯出失敗：'+e.message)}
@@ -1104,7 +1104,7 @@ function expenseForm(e,preset){
     <div class="fgroup">
       <div class="f col"><label for="xno">備註</label><textarea id="xno" placeholder="例如：帳單期間、幫誰代付">${esc(e.note)}</textarea></div>
       ${S.fields.map((f,i)=>`<div class="f"><label for="xf${i}">${esc(f)}</label><input id="xf${i}" type="text" value="${esc(e.extra[f]||'')}"></div>`).join('')}
-      <div class="f"><label>收據</label><span class="inline" style="margin-left:auto" id="xrwrap">${e.receipt?`<button type="button" class="btn sm" id="xrview">查看</button><button type="button" class="btn sm ghost" id="xrdel">移除</button>`:''}<label class="btn sm ghost"><input id="xr" type="file" accept="image/*,application/pdf" hidden><span id="xrlabel">${e.receipt?'換一張':'加照片或 PDF'}</span></label></span></div>
+      <div class="f col"><div class="row between"><label>收據・附件</label><label class="btn sm ghost"><input id="xr" type="file" accept="image/*,application/pdf" multiple hidden><span id="xrlabel">＋ 照片或 PDF</span></label></div><div class="rclist" id="xrlist"></div></div>
     </div>
     ${e.orig?`<div class="hint">Excel 原始名稱：${esc(e.orig)}</div>`:''}
     ${e.flag?`<div class="proto" id="xflag"><b>請確認：</b>${esc(e.flag)} <button class="btn sm" id="xok" style="margin-left:6px">沒問題</button></div>`:''}
@@ -1142,11 +1142,17 @@ function expenseForm(e,preset){
     root.querySelectorAll('[data-st]').forEach(b=>b.onclick=()=>{e.status=b.dataset.st;root.querySelectorAll('[data-st]').forEach(x=>x.setAttribute('aria-pressed',x===b));$('#xdl').textContent=e.status==='due'?'截止日':'付款日'});
     ['#xps','#xpe','#xd'].forEach(s=>$(s).oninput=sync);
     $('#xs').onchange=prefill;$('#xas').onchange=prefill;
-    let rcpt;
-    $('#xr').onchange=async ev=>{const f=ev.target.files[0];if(!f)return;$('#xrlabel').textContent='處理中…';
-      try{rcpt=await readReceipt(f);$('#xrlabel').textContent=f.name}catch(err){rcpt=undefined;$('#xrlabel').textContent='加照片或 PDF';toast(err.message)}};
-    if($('#xrview'))$('#xrview').onclick=()=>showReceipt(e.id);
-    if($('#xrdel'))$('#xrdel').onclick=()=>{rcpt=null;$('#xrview')?.remove();$('#xrdel').remove();$('#xrlabel').textContent='加照片或 PDF';toast('按儲存後會移除')};
+    // attachments: kept in a list until 儲存; removed ones are deleted then
+    const rcs=rcList(e).map(x=>({...x})),rcGone=[];
+    const drawRc=()=>{$('#xrlist').innerHTML=rcs.map((r,i)=>rcChip(r,i,true)).join('');
+      $('#xrlist').querySelectorAll('[data-rv]').forEach(b=>b.onclick=()=>showReceipt(rcs,+b.dataset.rv));
+      $('#xrlist').querySelectorAll('[data-rx]').forEach(b=>b.onclick=()=>{const [r]=rcs.splice(+b.dataset.rx,1);if(!r.data)rcGone.push(r.k);drawRc()})};
+    $('#xr').onchange=async ev=>{const fs=[...ev.target.files];ev.target.value='';if(!fs.length)return;
+      if(rcs.length+fs.length>RC_MAX){toast(`每筆最多 ${RC_MAX} 個附件`);fs.length=Math.max(0,RC_MAX-rcs.length)}
+      $('#xrlabel').textContent='處理中…';
+      for(const f of fs){try{const r=await readReceipt(f);rcs.push({k:rcs.some(x=>x.k===e.id)||rcGone.includes(e.id)?uid(e.id+'_'):e.id,...r})}catch(err){toast(`${f.name}：${err.message}`)}}
+      $('#xrlabel').textContent='＋ 照片或 PDF';drawRc()};
+    drawRc();
     if($('#xok'))$('#xok').onclick=()=>{e.flag=null;$('#xflag').remove();toast('按儲存後就不會再提醒')};
     $('#xsave').onclick=()=>{
       const a=$('#xa').value===''&&$('#xa').placeholder!==zeroText()?+$('#xa').placeholder:+$('#xa').value;
@@ -1158,8 +1164,9 @@ function expenseForm(e,preset){
       if(rbOn&&kind!=='in')e.rb={...(e.rb||{}),who:$('#xrbn').value.trim()};
       else if(e.rb){const m=S.moves.find(x=>x.id===e.rb.mv);if(m){m.deleted=Date.now();B.putMove(clean(m)).catch(fail);S.moves=S.moves.filter(x=>x!==m)}delete e.rb}
       S.fields.forEach((f,i)=>{e.extra[f]=$('#xf'+i).value});
-      if(rcpt===null&&e.receipt){B.delReceipt(e.id).catch(fail);delete e.receipt}
-      if(rcpt){B.putReceipt(e.id,rcpt).catch(fail);e.receipt={name:rcpt.name,type:rcpt.type}}
+      rcGone.filter(k=>!rcs.some(r=>r.k===k)).forEach(k=>B.delReceipt(k).catch(fail));
+      rcs.filter(r=>r.data).forEach(r=>B.putReceipt(r.k,{name:r.name,type:r.type,data:r.data}).catch(fail));
+      if(rcs.length){e.files=rcs.map(({k,name,type})=>({k,name,type}));e.receipt={name:rcs[0].name,type:rcs[0].type}}else{delete e.files;delete e.receipt}
       if(!orig)e.at=Date.now();
       if(orig)Object.assign(orig,e);else S.expenses.push(e);
       B.putExpense(clean(e)).catch(fail);closeSheet();rerender();toast(isNew?(kind==='in'?'已記下收入':'已記下'):'已更新');
@@ -1186,13 +1193,13 @@ function restoreMoves(ms){ms.forEach(m=>{delete m.deleted;if(!S.moves.includes(m
 let purged=null;
 function purgeTrash(){
   if(!got.exp||!got.mov||!canEdit()||purged===LID)return;purged=LID;const old=Date.now()-TRASH_DAYS*864e5;
-  (S.trash||[]).filter(e=>e.deleted<old).forEach(e=>B.delExpense(e.id).catch(()=>{}));
+  (S.trash||[]).filter(e=>e.deleted<old).forEach(e=>B.delExpense(e.id,rcList(e).map(r=>r.k)).catch(()=>{}));
   (S.movesTrash||[]).filter(m=>m.deleted<old).forEach(m=>B.delMove(m.id).catch(()=>{}));
 }
 // one entry per deleted record (a transfer's two halves count as one)
 function trashItems(){
   const xs=new Set(),out=[];
-  (S.trash||[]).forEach(e=>out.push({at:e.deleted,label:withAsset(title(e),e.asset),sub:`${slash(e.date)}・${isIn(e)?'收入':'支出'}`,amount:sv(e),restore:()=>restoreExpense(e),purge:()=>{S.trash=S.trash.filter(x=>x!==e);B.delExpense(e.id).catch(fail)}}));
+  (S.trash||[]).forEach(e=>out.push({at:e.deleted,label:withAsset(title(e),e.asset),sub:`${slash(e.date)}・${isIn(e)?'收入':'支出'}`,amount:sv(e),restore:()=>restoreExpense(e),purge:()=>{S.trash=S.trash.filter(x=>x!==e);B.delExpense(e.id,rcList(e).map(r=>r.k)).catch(fail)}}));
   (S.movesTrash||[]).forEach(m=>{if(m.xfer){if(xs.has(m.xfer))return;xs.add(m.xfer)}
     const pair=m.xfer?S.movesTrash.filter(x=>x.xfer===m.xfer):[m],o=pair.find(x=>x.kind==='out')||m,i=pair.find(x=>x.kind==='in');
     out.push({at:m.deleted,label:m.xfer?`互轉：${jarOf(o.jar)?.name||'?'} → ${jarOf(i?.jar)?.name||'?'}`:`${jarOf(m.jar)?.name||'存錢罐'}・${moveLabel(m)}`,sub:`${slash(m.date)}・存錢罐`,amount:m.xfer?+m.amount:(m.kind==='in'?+m.amount:-m.amount),
@@ -1444,16 +1451,31 @@ async function readReceipt(f){
   if(data.length>=900000) throw new Error('照片太大了，請換一張');
   return {name:f.name.replace(/\.\w+$/,'')+'.jpg',type:'image/jpeg',data};
 }
-async function showReceipt(id){
-  openSheet('收據','<div class="spin"></div>',async root=>{
-    const box=root.querySelector('.sheet');
-    try{const r=await B.getReceipt(id);const body=box.querySelector('.spin');
-      if(!r){body.outerHTML='<div class="empty">找不到這張收據</div>';return}
-      if(r.type==='application/pdf'){const bin=atob(r.data.split(',')[1]),u=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);
-        const url=URL.createObjectURL(new Blob([u],{type:'application/pdf'}));body.outerHTML=`<div class="stack" style="align-items:center"><div>${esc(r.name)}</div><a class="btn primary" href="${url}" target="_blank" rel="noopener">打開 PDF</a></div>`}
-      else body.outerHTML=`<div class="receipt"><img src="${r.data}" alt="收據"></div>`;
-    }catch(e){box.querySelector('.spin').outerHTML=`<div class="empty">讀取失敗：${esc(e.message)}</div>`}
-  });
+// a record's attachments: e.files [{k,name,type}] (k = id in receipts); older records have one, stored under the record's own id
+const RC_MAX=10;
+function rcList(e){return e?.files?.length?e.files:e?.receipt?[{k:e.id,name:e.receipt.name||'收據',type:e.receipt.type||''}]:[]}
+function rcChip(r,i,edit){const pdf=r.type==='application/pdf';
+  return `<span class="rcchip"><button type="button" class="rcv" data-rv="${i}">${r.data&&!pdf?`<img src="${r.data}" alt="">`:`<span class="rci">${isvg(pdf?'doc':'camera')}</span>`}<span class="rcn">${esc(pdf?r.name:`照片 ${i+1}`)}</span></button>${edit?`<button type="button" class="rcx" data-rx="${i}" aria-label="移除">×</button>`:''}</span>`}
+// list: attachments (saved ones are fetched; unsaved ones carry their data); swipe or ‹ › to move between them
+async function showReceipt(list,at=0){
+  if(typeof list==='string')list=[{k:list}];
+  const cache={};let i=at;
+  openSheet(list.length>1?'收據・附件':'收據','<div class="rcview"><div class="rcbody"><div class="spin"></div></div>'+(list.length>1?'<div class="row between rcnav"><button type="button" class="btn sm" id="rcp">‹</button><span class="small muted num" id="rcc"></span><button type="button" class="btn sm" id="rcn">›</button></div>':'')+'</div>',root=>{
+    const body=root.querySelector('.rcbody');
+    const show=async()=>{const c=root.querySelector('#rcc');if(c)c.textContent=`${i+1} / ${list.length}`;
+      const it=list[i];body.innerHTML='<div class="spin"></div>';
+      try{const r=it.data?it:(cache[it.k]??=await B.getReceipt(it.k));if(list[i]!==it)return;
+        if(!r){body.innerHTML='<div class="empty">找不到這個附件</div>';return}
+        if(r.type==='application/pdf'){const bin=atob(r.data.split(',')[1]),u=new Uint8Array(bin.length);for(let j=0;j<bin.length;j++)u[j]=bin.charCodeAt(j);
+          const url=URL.createObjectURL(new Blob([u],{type:'application/pdf'}));body.innerHTML=`<div class="stack" style="align-items:center;padding:24px 0"><div>${esc(r.name)}</div><a class="btn primary" href="${url}" target="_blank" rel="noopener">打開 PDF</a></div>`}
+        else body.innerHTML=`<div class="receipt"><img src="${r.data}" alt="收據"></div>`;
+      }catch(e){body.innerHTML=`<div class="empty">讀取失敗：${esc(e.message)}</div>`}};
+    const step=d=>{if(list.length<2)return;i=(i+d+list.length)%list.length;show()};
+    const p=root.querySelector('#rcp'),n=root.querySelector('#rcn');if(p){p.onclick=()=>step(-1);n.onclick=()=>step(1)}
+    let x0=null;body.addEventListener('touchstart',ev=>{x0=ev.touches[0].clientX},{passive:true});
+    body.addEventListener('touchend',ev=>{if(x0==null)return;const dx=ev.changedTouches[0].clientX-x0;x0=null;if(Math.abs(dx)>50)step(dx<0?1:-1)});
+    show();
+  },null,'pick');
 }
 // how a bill's next amount is worked out, with the numbers used
 function billForecastBlock(b,isNew){
@@ -1884,9 +1906,9 @@ function viewExpense(e){
       ${row(e.status==='due'?'截止日':'日期',slash(e.status==='due'?(e.due||e.date):e.date))}${row('使用期間',e.ps&&e.pe?`${slash(e.ps)} – ${slash(e.pe)}`:'')}
       ${row(isIn(e)?'存到':'從哪裡扣',e.src===NONE?(isIn(e)?'':NONE_LABEL):esc(srcLabel(e.src)))}${row('狀態',e.status==='due'?'待繳':'')}${e.rb?row('報銷',`${e.rb.done?'已收回':'待收回'}${e.rb.who?'・'+esc(e.rb.who):''}`):''}
       ${row('備註',esc(e.note))}${S.fields.map(f=>row(esc(f),esc(e.extra?.[f]||''))).join('')}
-      ${e.receipt?'<div class="f"><label>收據</label><button type="button" class="btn sm" id="vrc" style="margin-left:auto">查看</button></div>':''}</div>
+      ${rcList(e).length?`<div class="f col"><label>收據・附件</label><div class="rclist">${rcList(e).map((r,i)=>rcChip(r,i)).join('')}</div></div>`:''}</div>
     ${commentsBlock(e.id)}</div>`,root=>{
-    const r=root.querySelector('#vrc');if(r)r.onclick=()=>showReceipt(e.id);
+    root.querySelectorAll('[data-rv]').forEach(b=>b.onclick=()=>showReceipt(rcList(e),+b.dataset.rv));
     bindComments(root,e.id);
   });
 }
