@@ -546,3 +546,36 @@ details.adv[open] summary::after{transform:rotate(90deg)}
 .chip .cic.s.tb{width:22px;height:22px;font-size:8px}.chip .cic.s.tb.l3{font-size:6.5px}.chip .cic.s.tb.l4{font-size:5.5px}
 /* buttons on the dark selection tray */
 .picktray .btn{background:color-mix(in srgb,var(--bg) 20%,transparent);color:var(--bg);border-color:transparent;box-shadow:none}
+
+/* ---------- big and resizable screens ----------
+   Content is centred in the space next to the sidebar. From about 1280px wide the home page, the
+   records list, settings and jars spread into more columns; the column count follows the window width. */
+@media (min-width:900px){
+  main > *{margin-inline:auto}
+  .mgroups{display:flex;flex-direction:column;gap:16px}
+}
+@media (min-width:1280px){
+  main[data-page="home"] > *,main[data-page="list"] > *,main[data-page="setup"] > *,main[data-page="jar"] > *{max-width:min(100%,2200px)}
+  main[data-page="budget"] > *,main[data-page="chart"] > *,main[data-page="report"] > *{max-width:1240px}
+  /* home: the left side becomes two columns, the assets stay on the right */
+  main[data-page="home"] .homegrid{grid-template-columns:minmax(0,2fr) minmax(320px,1fr)}
+  main[data-page="home"] .homegrid > .stack:first-child{display:block;columns:2 340px;column-gap:16px}
+  main[data-page="home"] .homegrid > .stack:first-child > *{break-inside:avoid;margin:0 0 16px;width:100%}
+  main[data-page="home"] .homegrid > .stack:first-child > .jarcards{display:grid;grid-template-columns:1fr}
+  /* records: months side by side */
+  .mgroups{display:block;columns:440px;column-gap:16px}
+  .mgroups > div{break-inside:avoid;margin-bottom:16px}
+  .mgroups > div .gh{padding-top:0}
+  /* settings: cards side by side, tabs across the top */
+  main[data-page="setup"] > .stack{display:block;columns:460px;column-gap:16px}
+  main[data-page="setup"] > .stack > *{break-inside:avoid;margin:0 0 14px}
+  main[data-page="setup"] > .stack > .seg.fill{column-span:all;margin-bottom:18px}
+  /* jars: card on the left, its records on the right */
+  .jsplit{display:grid;grid-template-columns:minmax(340px,1fr) minmax(0,1.5fr);gap:16px;align-items:start}
+  .jside{position:sticky;top:16px}
+}
+@media (min-width:1900px){
+  main[data-page="home"] .homegrid{grid-template-columns:minmax(0,3fr) minmax(340px,1fr)}
+  .agrid{grid-template-columns:repeat(auto-fill,minmax(170px,1fr))}
+}
+@media (min-width:1280px){main[data-page="setup"] > .stack > .gh{break-after:avoid;break-inside:avoid}}

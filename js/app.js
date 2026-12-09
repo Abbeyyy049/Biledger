@@ -632,7 +632,7 @@ function renderList(keepFocus){
     </div>
     ${F.period==='custom'?`<div class="inline"><span class="small muted">從</span><input id="ffrom" class="search" type="date" value="${F.from}" style="width:auto"><span class="small muted">到</span><input id="fto" class="search" type="date" value="${F.to}" style="width:auto"></div>`:''}
     <div class="card sumbar"><div><div class="label">篩選結果合計</div><div class="tiny faint">${rows.length} 筆${F.pick?'・點選項目來勾選':''}</div></div><div class="v num">${money(net(rows),true)}</div></div>
-    ${rows.length?Object.entries(groups).map(([m,es])=>`<div><div class="gh"><span>${m.slice(0,4)} 年 ${+m.slice(5)} 月</span><span class="num">${money(net(es),true)}</span></div><div class="card list">${es.map(e=>expRow(e,F.pick)).join('')}</div></div>`).join(''):'<div class="card empty">沒有符合條件的開銷</div>'}
+    ${rows.length?'<div class="mgroups">'+Object.entries(groups).map(([m,es])=>`<div><div class="gh"><span>${m.slice(0,4)} 年 ${+m.slice(5)} 月</span><span class="num">${money(net(es),true)}</span></div><div class="card list">${es.map(e=>expRow(e,F.pick)).join('')}</div></div>`).join('')+'</div>':'<div class="card empty">沒有符合條件的開銷</div>'}
   </div>
   ${F.pick?`<div class="picktray"><div class="card sumbar"><div><div class="tiny muted">已勾選 ${selRows.length} 筆</div><div class="v num">${money(net(selRows),true)}</div></div><div class="inline"><button class="btn sm" data-act="pickall">全選這些</button><button class="btn sm" data-act="pickclear">清除</button></div></div></div>`:''}`;
   const q=document.getElementById('q');
@@ -913,7 +913,7 @@ function renderJar(){
   const sum3=S.jars.length>1?`<div class="card pad jsum"><div><span class="tiny muted">可用</span><b class="num">${money(tot.av)}</b></div>${tot.debt?`<div><span class="tiny muted">信用卡欠款</span><b class="num" style="color:var(--neg)">${money(tot.debt)}</b></div>`:''}<div><span class="tiny muted">全部合計</span><b class="num">${money(tot.all)}</b></div></div>`:'';
   main.innerHTML=topbar('資金','存錢罐：預先存好、專門用來付某些開銷的錢',gearBtn())+subNav()+`
   <div class="stack">
-    ${sum3}${picker}
+    <div class="jsplit"><div class="stack jside">${sum3}${picker}
     <section class="card jar ${jarBad(j,bal)?'neg':''}">
       <div class="row between"><span class="label jl">${jarIcon(j,true)}${esc(j.name)}</span><div class="inline"><button class="btn sm ${j.pin?'primary':'ghost'}" data-act="pinjar" data-eo data-id="${j.id}">${j.pin?'已釘選到首頁':'釘選到首頁'}</button><button class="btn sm ghost" data-act="editjar" data-eo data-id="${j.id}">編輯</button></div></div>
       ${j.desc?`<div class="small muted">${esc(j.desc)}</div>`:''}
@@ -921,10 +921,10 @@ function renderJar(){
       <div class="note">${jarNote(j,bal)}${jarAlerts(j)?`・低於 <span class="num">${money0(j.alert)}</span> 會提醒你`:''}</div>
       <div class="acts"><button class="btn primary sm" data-act="request" data-eo data-id="${j.id}">匯出明細</button><button class="btn sm" data-act="deposit" data-eo data-id="${j.id}">存入</button>${S.jars.length>1?`<button class="btn sm" data-act="xfer" data-eo data-id="${j.id}">互轉</button>`:''}<button class="btn sm" data-act="adjust" data-eo data-id="${j.id}">取出</button><label class="btn sm ghost" data-eo>匯入銀行明細<input type="file" accept=".csv,.ofx,.qfx,.qif,.txt,text/csv" hidden data-bankjar="${j.id}"></label></div>
     </section>
-    <div class="hint">記開銷時「從哪裡扣」選這個存錢罐，就會自動從這裡扣掉，不用再記第二次。</div>
+    <div class="hint">記開銷時「從哪裡扣」選這個存錢罐，就會自動從這裡扣掉，不用再記第二次。</div></div>
     <div class="card list">${l.slice().reverse().map(r=>`<button class="item" data-act="${r.exp?'edit':'editmove'}" data-id="${r.exp?r.exp.id:r.mv.id}">
       <span class="grow"><span class="ell" style="display:block;font-weight:600">${esc(r.exp?title(r.exp):r.label)}${r.exp?.asset?`<span class="muted" style="font-weight:500">・${esc(assetShort(r.exp.asset))}</span>`:''}</span><span class="tiny muted">${slash(r.date)}${r.exp&&shortPeriod(r.exp)?'・用 '+shortPeriod(r.exp):''}${r.mv?.xfer?'・互轉':r.mv?(r.amount>0?'・存入':'・取出'):''}</span></span>
-      <span style="text-align:right"><span class="amt num" style="display:block;${r.amount>0?'color:var(--accent)':''}">${money(r.amount,true)}</span><span class="tiny num ${r.bal<0?'':'faint'}" style="${r.bal<0?'color:var(--neg)':''}">餘 ${money(r.bal)}</span></span></button>`).join('')||'<div class="empty">還沒有紀錄</div>'}</div>
+      <span style="text-align:right"><span class="amt num" style="display:block;${r.amount>0?'color:var(--accent)':''}">${money(r.amount,true)}</span><span class="tiny num ${r.bal<0?'':'faint'}" style="${r.bal<0?'color:var(--neg)':''}">餘 ${money(r.bal)}</span></span></button>`).join('')||'<div class="empty">還沒有紀錄</div>'}</div></div>
   </div>`;
 }
 function requestSheet(jid){
@@ -1349,7 +1349,7 @@ document.addEventListener('keydown',ev=>{if(ev.key!=='Escape')return;if(document
 const VIEWS={home:renderHome,list:renderList,report:renderReport,budget:renderBudget,chart:renderChart,jar:renderJar,setup:renderSetup};
 function go(t){tab=VIEWS[t]?t:'home';if(GROUP_OF[tab])LAST_SUB[GROUP_OF[tab]]=tab;
   document.querySelectorAll('.tab[data-tab]').forEach(b=>b.setAttribute('aria-current',b.dataset.tab===tab||(b.dataset.group||'').split(',').includes(tab)?'page':'false'));
-  VIEWS[tab]();window.scrollTo(0,0);try{if(location.hash.slice(1)!==tab)history.replaceState(null,'','#'+tab)}catch(e){}}
+  main.dataset.page=tab;VIEWS[tab]();window.scrollTo(0,0);try{if(location.hash.slice(1)!==tab)history.replaceState(null,'','#'+tab)}catch(e){}}
 function rerender(){const y=window.scrollY;VIEWS[tab]();window.scrollTo(0,y)}
 document.addEventListener('click',ev=>{
   const t=ev.target.closest('[data-tab]');if(t&&!t.closest('#sheetroot')){go(t.dataset.group&&!t.closest('.subnav')?LAST_SUB[t.dataset.tab]||t.dataset.tab:t.dataset.tab);return}
