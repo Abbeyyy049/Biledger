@@ -984,7 +984,7 @@ function requestSheet(jid){
   });
 }
 function moveForm(m,kind,jid){
-  const isNew=!m; m=m||{id:uid('m'),date:TODAY,amount:'',kind,note:'',jar:jid};
+  const isNew=!m; m=m||{id:uid('m'),date:stickyDate(),amount:'',kind,note:'',jar:jid};
   openSheet(isNew?(m.kind==='in'?'存入':'取出'):'編輯',`<div class="form">
     <div class="fgroup"><div class="amountin"><span>${cur()[1]}</span><input id="ja" type="number" inputmode="decimal" placeholder="${zeroText()}" value="${m.amount}"></div></div>
     <div class="fgroup">
@@ -996,7 +996,7 @@ function moveForm(m,kind,jid){
     ${isNew?'':'<div id="jdelwrap"><button class="btn danger" style="width:100%" id="jdel">刪除</button></div>'}</div>`,root=>{
     root.querySelector('#jsave').onclick=()=>{const a=+root.querySelector('#ja').value;if(!a){toast('請輸入金額');return}
       if(isNew)m.at=Date.now();Object.assign(m,{amount:a,jar:root.querySelector('#jj').value,kind:root.querySelector('#jk').value,date:root.querySelector('#jd').value||TODAY,note:root.querySelector('#jn').value.trim()});
-      B.putMove(clean(m)).catch(fail);if(isNew)S.moves.push(m);closeSheet();rerender();toast('已儲存')};
+      B.putMove(clean(m)).catch(fail);if(isNew){S.moves.push(m);putSticky({date:m.date})}closeSheet();rerender();toast('已儲存')};
     const del=root.querySelector('#jdel');if(del)del.onclick=()=>{closeSheet();trashMoves([m])};
   },{label:'儲存',id:'jsave'});
 }
@@ -1010,7 +1010,7 @@ function xferForm(xid,fromJar){
     <div class="fgroup">
       <div class="f"><label for="xf">從</label><select id="xf" data-title="從哪個存錢罐轉出">${opts(from)}</select></div>
       <div class="f"><label for="xt">轉到</label><select id="xt" data-title="轉到哪個存錢罐">${opts(to)}</select></div>
-      <div class="f"><label for="xd">日期</label><input id="xd" type="date" value="${out0?.date||TODAY}"></div>
+      <div class="f"><label for="xd">日期</label><input id="xd" type="date" value="${out0?.date||stickyDate()}"></div>
       <div class="f"><label for="xn">說明</label><input id="xn" type="text" value="${esc(out0?.note||'')}" placeholder="選填，例如：每月轉生活費"></div></div>
     <div class="hint">互轉只是把錢從一個罐子搬到另一個，不算收入也不算支出，總額不變。</div>
     ${isNew?'':'<div id="xdelwrap"><button class="btn danger" style="width:100%" id="xdel">刪除這筆互轉</button></div>'}</div>`,root=>{
@@ -1019,7 +1019,7 @@ function xferForm(xid,fromJar){
       if(!(a>0)){toast('請輸入金額');return} if(f===t){toast('「從」和「轉到」要選不同的存錢罐');return}
       const id=xid||uid('x'),date=$('#xd').value||TODAY,note=$('#xn').value.trim();
       const o=out0||{id:uid('m'),at:Date.now()},i=in0||{id:uid('m'),at:Date.now()};
-      Object.assign(o,{xfer:id,kind:'out',jar:f,peer:t,amount:a,date,note});Object.assign(i,{xfer:id,kind:'in',jar:t,peer:f,amount:a,date,note});
+      if(isNew)putSticky({date});Object.assign(o,{xfer:id,kind:'out',jar:f,peer:t,amount:a,date,note});Object.assign(i,{xfer:id,kind:'in',jar:t,peer:f,amount:a,date,note});
       if(!out0)S.moves.push(o);if(!in0)S.moves.push(i);
       B.putMove(clean(o)).catch(fail);B.putMove(clean(i)).catch(fail);closeSheet();rerender();toast('已儲存')};
     const del=$('#xdel');if(del)del.onclick=()=>{closeSheet();trashMoves(pair)};
@@ -1096,12 +1096,23 @@ const PERIOD_SUBS=new Set(['subscr','rent','mortgage','bodycorp','council','rego
 const periodAuto=(sub,cat)=>['util','ins'].includes(cat)||PERIOD_SUBS.has(sub);
 const wantsPeriod=(asset,sub)=>{const p=subMap()[sub]?.period;return typeof p==='boolean'?p:!!billCycle(asset,sub)||periodAuto(sub,catOf(sub)?.id)};
 function lastOf(asset,sub,except){return paid().filter(e=>e.asset===asset&&e.sub===sub&&e.id!==except).sort((a,b)=>a.date<b.date?-1:1).at(-1)}
+/* 沿用上一筆: a new record starts with what the last one saved on this device used (支出 and 收入 kept apart):
+   category, asset and jar; the date carries over while entering a batch (saved within the last 30 minutes). */
+const STICKY_MS=30*60000;
+function sticky(){try{return JSON.parse(localStorage.getItem('sticky:'+LID))||{}}catch(e){return {}}}
+function putSticky(f){try{const s={...sticky(),...f,at:Date.now()};localStorage.setItem('sticky:'+LID,JSON.stringify(s))}catch(e){}}
+const stickyDate=()=>{const s=sticky();return s.date&&Date.now()-(s.at||0)<STICKY_MS?s.date:TODAY};
+const okSub=id=>S.cats.some(c=>c.subs.some(x=>x.id===id)),okSrc=k=>k===NONE||S.jars.some(j=>j.id===k),okAsset=a=>a===''||S.assets.some(x=>x.id===a&&!x.archived);
+const fixedAsset=()=>S.defAsset==='-'||S.assets.some(a=>a.id===S.defAsset&&!a.archived);
 // asset picked for a new record: the one set in 設定 → 資產 (or none), otherwise the last one used
 function defAsset(last){const d=S.defAsset;if(d==='-')return '';if(d&&S.assets.some(a=>a.id===d&&!a.archived))return d;return last?.asset||S.assets.find(a=>!a.archived)?.id||''}
 function expenseForm(e,preset){
   const isNew=!e;
   const lastNew=S.expenses.filter(x=>x.status==='paid').sort((a,b)=>a.date<b.date?-1:1).at(-1);
-  e=e?{...e,extra:{...(e.extra||{})}}:{id:uid('e'),name:'',asset:defAsset(lastNew),date:TODAY,amount:'',sub:lastNew?.sub||S.cats.find(c=>c.subs.length)?.subs[0]?.id||'',src:S.jars[0]?.id||NONE,note:'',ps:'',pe:'',status:'paid',due:'',extra:{},...(preset||{})};
+  const st=sticky(),k0=preset?.sub?(isInSub(preset.sub)?'in':'out'):st.kind||'out',m0=st[k0]||{};
+  const firstSub=k=>S.cats.find(c=>(c.kind==='in')===(k==='in')&&c.subs.length)?.subs[0]?.id||'';
+  e=e?{...e,extra:{...(e.extra||{})}}:{id:uid('e'),name:'',asset:!fixedAsset()&&m0.asset!==undefined&&okAsset(m0.asset)?m0.asset:defAsset(lastNew),date:stickyDate(),amount:'',
+    sub:okSub(m0.sub)&&isInSub(m0.sub)===(k0==='in')?m0.sub:st[k0]?firstSub(k0):lastNew?.sub||firstSub('out'),src:okSrc(m0.src)?m0.src:k0==='in'?NONE:S.jars[0]?.id||NONE,note:'',ps:'',pe:'',status:'paid',due:'',extra:{},...(preset||{})};
   const orig=isNew?null:S.expenses.find(x=>x.id===e.id);
   let kind=isInSub(e.sub)?'in':'out';
   const srcs=[...S.jars.map(j=>[j.id,j.name]),[NONE,NONE_LABEL]];
@@ -1151,18 +1162,20 @@ function expenseForm(e,preset){
     const amountColor=()=>{$('#xa').style.color=kind==='in'?'var(--pos)':''};
     root.querySelectorAll('#xkind [data-kind]').forEach(b=>b.onclick=()=>{if(b.dataset.kind===kind)return;kind=b.dataset.kind;
       root.querySelectorAll('#xkind [data-kind]').forEach(x=>x.setAttribute('aria-pressed',x===b));
-      const lastK=S.expenses.filter(x=>isInSub(x.sub)===(kind==='in')).sort((a,b)=>a.date<b.date?-1:1).at(-1);
-      const first=lastK?.sub||S.cats.find(c=>(c.kind==='in')===(kind==='in')&&c.subs.length)?.subs[0]?.id||'';
+      const lastK=S.expenses.filter(x=>isInSub(x.sub)===(kind==='in')).sort((a,b)=>a.date<b.date?-1:1).at(-1),mk=sticky()[kind]||{};
+      const first=okSub(mk.sub)&&isInSub(mk.sub)===(kind==='in')?mk.sub:lastK?.sub||S.cats.find(c=>(c.kind==='in')===(kind==='in')&&c.subs.length)?.subs[0]?.id||'';
+      if(isNew&&!fixedAsset()&&mk.asset!==undefined&&okAsset(mk.asset))$('#xas').value=mk.asset;
       const xs=$('#xs');xs.innerHTML=subOptions(first,false,kind);
       $('#xsrcl').textContent=kind==='in'?'存到哪裡':'從哪裡扣';
       const nb=root.querySelector(`[data-src="${NONE}"]`);if(nb)nb.textContent=kind==='in'?'不存進存錢罐':NONE_LABEL;
-      if(kind==='in')setSrc(NONE);
+      if(isNew&&okSrc(mk.src))setSrc(mk.src);else if(kind==='in')setSrc(NONE);
       $('#xrbg').hidden=kind==='in';if(kind==='in')rbOn=false;
-      amountColor();prefill();sync()});
+      amountColor();prefill(!!mk.src);sync()});
     // new entries: fill cycle, method, period and the amount hint from the last record of this category
-    const prefill=()=>{ if(!isNew) return; $('#xps').value='';$('#xpe').value='';$('#xa').placeholder=zeroText(); const last=lastOf($('#xas').value,$('#xs').value);
+    // keepSrc: the jar came from 沿用上一筆, so the category's usual jar doesn't replace it
+    const prefill=keepSrc=>{ if(!isNew) return; $('#xps').value='';$('#xpe').value='';$('#xa').placeholder=zeroText(); const last=lastOf($('#xas').value,$('#xs').value);
       const step=CYC[billCycle($('#xas').value,$('#xs').value)||last?.cycle]?.[1];
-      if(last){ setSrc(last.src);
+      if(last){ if(keepSrc!==true)setSrc(last.src);
         $('#xa').placeholder=(+last.amount).toFixed(cur()[2]);
         if(last.ps&&last.pe&&step){const ns=addDays(last.pe,1);$('#xps').value=ns;$('#xpe').value=addDays(addMonths(ns,step),-1);} }
       sync(); };
@@ -1172,7 +1185,7 @@ function expenseForm(e,preset){
     root.querySelectorAll('#xrb [data-v]').forEach(b=>b.onclick=()=>{rbOn=b.dataset.v==='1';root.querySelectorAll('#xrb [data-v]').forEach(x=>x.setAttribute('aria-pressed',x===b));$('#xrbw').hidden=!rbOn;if(rbOn)$('#xrbn').focus()});
     root.querySelectorAll('[data-st]').forEach(b=>b.onclick=()=>{e.status=b.dataset.st;root.querySelectorAll('[data-st]').forEach(x=>x.setAttribute('aria-pressed',x===b));$('#xdl').textContent=e.status==='due'?'截止日':'付款日'});
     ['#xps','#xpe','#xd'].forEach(s=>$(s).oninput=sync);
-    $('#xs').onchange=prefill;$('#xas').onchange=prefill;
+    const keep=()=>prefill(!!sticky()[kind]?.src);$('#xs').onchange=keep;$('#xas').onchange=keep;
     // attachments: kept in a list until 儲存; removed ones are deleted then
     const rcs=rcList(e).map(x=>({...x})),rcGone=[];
     const drawRc=()=>{$('#xrlist').innerHTML=rcs.map((r,i)=>rcChip(r,i,true)).join('');
@@ -1199,13 +1212,13 @@ function expenseForm(e,preset){
       rcGone.filter(k=>!rcs.some(r=>r.k===k)).forEach(k=>B.delReceipt(k).catch(fail));
       rcs.filter(r=>r.data).forEach(r=>B.putReceipt(r.k,{name:r.name,type:r.type,data:r.data}).catch(fail));
       if(rcs.length){e.files=rcs.map(({k,name,type})=>({k,name,type}));e.receipt={name:rcs[0].name,type:rcs[0].type}}else{delete e.files;delete e.receipt}
-      if(!orig)e.at=Date.now();
+      if(!orig){e.at=Date.now();putSticky({kind,[kind]:{asset:e.asset,src:e.src,sub:e.sub},date:e.date})}
       if(orig)Object.assign(orig,e);else S.expenses.push(e);
       B.putExpense(clean(e)).catch(fail);closeSheet();rerender();toast(isNew?(kind==='in'?'已記下收入':'已記下'):'已更新');
     };
     if($('#xdel'))$('#xdel').onclick=()=>{closeSheet();trashExpense(orig)};
     if(!isNew)bindComments(root,e.id);
-    amountColor();isNew?prefill():sync();
+    amountColor();isNew?prefill(!preset?.src&&!!m0.src&&okSrc(m0.src)):sync();
     if(isNew)setTimeout(()=>$('#xa').focus(),250);
   },{label:'儲存',id:'xsave'});
 }
