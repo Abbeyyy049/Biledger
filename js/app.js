@@ -1,7 +1,7 @@
 import * as B from './backend.js';
 import { exportWorkbook, parseWorkbook, exportMonthReport } from './excel.js';
 import { GROUPS, svg as isvg, hasIcon } from './icons.js';
-import { initLock, showLock, lockCfg, lockOn, setPin, checkPin, setLockOpt, clearLock, bioAvailable, bioRegister, keypad } from './lock.js';
+import { initLock, showLock, lockCfg, lockOn, setPin, checkPin, setLockOpt, clearLock, bioAvailable, bioRegister, lockPad, lockKind } from './lock.js';
 initLock(()=>B.logout());
 
 const ICON = {
@@ -2400,11 +2400,11 @@ const LOCK_AFTER=[[0,'立即'],[1,'1 分鐘'],[5,'5 分鐘'],[15,'15 分鐘'],[6
 function lockCard(){
   if(BIO_OK===null)bioAvailable().then(ok=>{BIO_OK=ok;if(tab==='setup'&&setupTab==='prefs')renderSetup()});
   const c=lockCfg();
-  if(!lockOn())return `<div class="card"><div class="srow"><span class="grow"><b>App 鎖</b><span class="tiny muted" style="display:block">打開比記本時要輸入密碼${BIO_OK?'或用 Face ID／Touch ID':''}，只在這台裝置</span></span><button class="btn sm primary" data-act="lockset">設定密碼</button></div></div>`;
-  return `<div class="card"><div class="srow"><span class="grow"><b>App 鎖</b><span class="tiny muted" style="display:block">已開啟・${c.len||4} 位數密碼，只在這台裝置</span></span><button class="btn sm ghost" data-act="locknow">現在上鎖</button></div>
+  if(!lockOn())return `<div class="card"><div class="srow"><span class="grow"><b>App 鎖</b><span class="tiny muted" style="display:block">打開比記本時要輸入密碼或畫圖形${BIO_OK?'，也可以用 Face ID／Touch ID':''}，只在這台裝置</span></span><button class="btn sm primary" data-act="lockset">設定</button></div></div>`;
+  return `<div class="card"><div class="srow"><span class="grow"><b>App 鎖</b><span class="tiny muted" style="display:block">已開啟・${c.kind==='pattern'?'圖形鎖':(c.len||4)+' 位數密碼'}，只在這台裝置</span></span><button class="btn sm ghost" data-act="locknow">現在上鎖</button></div>
     <div class="srow"><span class="grow">離開多久後上鎖</span><select id="lkafter" style="width:auto">${LOCK_AFTER.map(([v,l])=>`<option value="${v}"${(c.after??1)===v?' selected':''}>${l}</option>`).join('')}</select></div>
     ${BIO_OK?`<div class="srow"><span class="grow">Face ID／Touch ID</span><div class="seg" id="lkbio"><button type="button" data-v="0" aria-pressed="${!c.bio}">關</button><button type="button" data-v="1" aria-pressed="${!!c.bio}">開</button></div></div>`:''}
-    <div class="srow"><button class="btn sm ghost" data-act="lockset">更改密碼</button><span class="grow"></span><button class="btn sm danger" data-act="lockoff">關閉 App 鎖</button></div></div>`;
+    <div class="srow"><button class="btn sm ghost" data-act="lockset">更改密碼／圖形</button><span class="grow"></span><button class="btn sm danger" data-act="lockoff">關閉 App 鎖</button></div></div>`;
 }
 function bindLock(){
   const a=document.getElementById('lkafter');if(a)a.onchange=()=>{setLockOpt({after:+a.value});toast('已更新')};
@@ -2413,26 +2413,27 @@ function bindLock(){
     else{setLockOpt({bio:null});toast('已關閉 Face ID／Touch ID')}
     renderSetup()});
 }
-// ask for the passcode twice (and the old one first when changing or turning it off)
+// ask for the new passcode or pattern twice (and the current one first when changing or turning it off)
 function pinSheet(mode){
-  const old=lockOn();let len=lockCfg()?.len||4,step=old?'old':'new',first='';
-  openSheet(mode==='off'?'關閉 App 鎖':old?'更改密碼':'設定密碼',`<div class="lkset"><b id="pst"></b><div class="seg" id="plen"><button type="button" data-l="4">4 位數</button><button type="button" data-l="6">6 位數</button></div><div id="phost"></div>
-    <div class="hint">密碼只存在這台裝置。忘記的話，登出再重新登入帳號就能重設，資料不會不見。</div></div>`,root=>{
+  const old=lockOn(),oldKind=lockKind();let kind=old?oldKind:'pin',len=lockCfg()?.len||4,step=old?'old':'new',first='';
+  openSheet(mode==='off'?'關閉 App 鎖':old?'更改密碼／圖形':'設定 App 鎖',`<div class="lkset"><b id="pst"></b><div class="seg" id="plen"><button type="button" data-k="pin" data-l="4">4 位數</button><button type="button" data-k="pin" data-l="6">6 位數</button><button type="button" data-k="pattern">圖形</button></div><div id="phost"></div>
+    <div class="hint">只存在這台裝置。忘記的話，登出再重新登入帳號就能重設，資料不會不見。</div></div>`,root=>{
     const $=q=>root.querySelector(q);
     const draw=(msg,bad)=>{
-      $('#pst').textContent=step==='old'?'輸入目前的密碼':step==='new'?'輸入新密碼':'再輸入一次';
-      $('#plen').hidden=step!=='new';root.querySelectorAll('#plen [data-l]').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.l===len));
-      const kp=keypad($('#phost'),step==='old'?(lockCfg()?.len||4):len,async pin=>{
-        if(step==='old'){if(!await checkPin(pin)){draw('密碼不對',true);return}
+      const k=step==='old'?oldKind:kind,pat=k==='pattern';
+      $('#pst').textContent=step==='old'?(pat?'畫出目前的圖形':'輸入目前的密碼'):step==='new'?(pat?'畫一個新圖形':'輸入新密碼'):(pat?'再畫一次':'再輸入一次');
+      $('#plen').hidden=step!=='new';root.querySelectorAll('#plen button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.k===kind&&(kind==='pattern'||+b.dataset.l===len)));
+      const kp=lockPad($('#phost'),k,step==='old'?(lockCfg()?.len||4):len,async pin=>{
+        if(step==='old'){if(!await checkPin(pin)){draw(pat?'圖形不對':'密碼不對',true);return}
           if(mode==='off'){clearLock();closeSheet();renderSetup();toast('已關閉 App 鎖');return}
           step='new';draw();return}
         if(step==='new'){first=pin;step='again';draw();return}
-        if(pin!==first){step='new';draw('兩次不一樣，再輸入一次',true);return}
-        await setPin(pin);closeSheet();renderSetup();toast(old?'已更改密碼':'已開啟 App 鎖');
+        if(pin!==first){step='new';draw(pat?'兩次不一樣，再畫一次':'兩次不一樣，再輸入一次',true);return}
+        await setPin(pin);closeSheet();renderSetup();toast(old?'已更新':'已開啟 App 鎖');
       });
       if(msg)kp.msg(msg,bad);
     };
-    root.querySelectorAll('#plen [data-l]').forEach(b=>b.onclick=()=>{len=+b.dataset.l;draw()});
+    root.querySelectorAll('#plen button').forEach(b=>b.onclick=()=>{kind=b.dataset.k;if(b.dataset.l)len=+b.dataset.l;draw()});
     draw();
   });
 }

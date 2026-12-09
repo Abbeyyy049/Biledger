@@ -585,3 +585,16 @@ html.locked .shell,html.locked #sheetroot,html.locked #pickroot,html.locked .toa
 .lkpad .lkbio svg{width:30px;height:30px}
 .lkforgot{border:0;background:none;color:var(--link);font:inherit;font-size:14px;margin-top:6px;cursor:pointer}
 #phost{width:100%}
+/* 圖形鎖 */
+.lkpat{width:240px;max-width:72vw;aspect-ratio:1;margin:4px auto;touch-action:none}
+.lkpat svg{width:100%;height:100%;display:block;touch-action:none;user-select:none;-webkit-user-select:none}
+.lkdot{fill:var(--surface2);stroke:var(--ink);stroke-opacity:.35;stroke-width:2;transition:r .12s}
+.lkdot.on{fill:var(--accent);stroke:var(--accent);stroke-opacity:1;r:12}
+.lkline,.lktail{fill:none;stroke:var(--accent);stroke-width:5;stroke-linecap:round;stroke-linejoin:round;opacity:.7}
+.lkpat.bad .lkline,.lkpat.bad .lkdot.on{stroke:var(--neg)}
+.lkpat.bad .lkdot.on{fill:var(--neg)}
+.lkpat.shake{animation:lkshake .35s}
+.lkpatx{display:flex;justify-content:center}
+.lkpatx .lkbio{width:56px;height:56px;border-radius:50%;border:0;background:none;color:var(--accent);cursor:pointer}
+.lkpatx .lkbio svg{width:30px;height:30px}
+.lktail{display:none}.lkpat.drawing .lktail{display:inline}

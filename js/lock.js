@@ -1,7 +1,8 @@
 /* App 鎖: a passcode (and Face ID / Touch ID where the device offers it) asked when the app opens and
    after it has been in the background for a while. It is a privacy screen for this device only: the
    records themselves stay protected by the account sign-in. Forgetting the passcode = sign out and in again.
-   Stored in localStorage as {len, salt, hash (PBKDF2), after (minutes), bio (credential id)}. */
+   Stored in localStorage as {kind ('pin' | 'pattern'), len, salt, hash (PBKDF2), after (minutes), bio (credential id)}.
+   A pattern is kept as 'p:' + the dots in order (0–8, left to right, top to bottom), hashed like a passcode. */
 const KEY = 'applock';
 export const lockCfg = () => { try { return JSON.parse(localStorage.getItem(KEY)); } catch (e) { return null; } };
 const save = c => { try { c ? localStorage.setItem(KEY, JSON.stringify(c)) : localStorage.removeItem(KEY); } catch (e) {} };
@@ -13,9 +14,10 @@ async function hash(pin, salt) {
 }
 export const lockOn = () => !!lockCfg()?.hash;
 export async function setPin(pin) {
-  const salt = b64(crypto.getRandomValues(new Uint8Array(16))), c = lockCfg() || { after: 1 };
-  save({ ...c, len: pin.length, salt, hash: await hash(pin, salt) });
+  const salt = b64(crypto.getRandomValues(new Uint8Array(16))), c = lockCfg() || { after: 1 }, pat = pin.startsWith('p:');
+  save({ ...c, kind: pat ? 'pattern' : 'pin', len: pat ? null : pin.length, salt, hash: await hash(pin, salt) });
 }
+export const lockKind = () => lockCfg()?.kind === 'pattern' ? 'pattern' : 'pin';
 export const checkPin = async pin => { const c = lockCfg(); return !!c?.hash && (await hash(pin, c.salt)) === c.hash; };
 export const setLockOpt = o => { const c = lockCfg(); if (c) save({ ...c, ...o }); };
 export const clearLock = () => save(null);
@@ -60,25 +62,52 @@ export function keypad(host, len, done, extra = '') {
   return { msg: (t, bad) => { const m = host.querySelector('.lkmsg'); m.textContent = t; if (bad) { const d = host.querySelector('.lkdots'); d.classList.remove('shake'); void d.offsetWidth; d.classList.add('shake'); } } };
 }
 
+// 圖形鎖: a 3×3 grid of dots joined by dragging; at least 4 dots. A dot passed straight over is picked up too.
+export function patternPad(host, done, extra = '') {
+  const P = [0, 1, 2, 3, 4, 5, 6, 7, 8].map(i => [40 + (i % 3) * 80, 40 + Math.floor(i / 3) * 80]);
+  host.innerHTML = `<div class="lkmsg" aria-live="polite"></div><div class="lkpat"><svg viewBox="0 0 240 240" aria-label="畫出圖形">
+    <polyline class="lkline" points="" /><line class="lktail" x1="0" y1="0" x2="0" y2="0" />${P.map(([x, y], i) => `<circle class="lkdot" data-i="${i}" cx="${x}" cy="${y}" r="9"/>`).join('')}</svg></div>${extra ? `<div class="lkpatx">${extra}</div>` : ''}`;
+  const svg = host.querySelector('svg'), line = host.querySelector('.lkline'), tail = host.querySelector('.lktail');
+  let seq = [], drawing = false;
+  const pt = ev => { const r = svg.getBoundingClientRect(); return [(ev.clientX - r.left) * 240 / r.width, (ev.clientY - r.top) * 240 / r.height]; };
+  const paint = () => { line.setAttribute('points', seq.map(i => P[i].join(',')).join(' '));
+    host.querySelectorAll('.lkdot').forEach(d => d.classList.toggle('on', seq.includes(+d.dataset.i))); };
+  const hit = ([x, y]) => P.findIndex(([px, py]) => (px - x) ** 2 + (py - y) ** 2 < 30 * 30);
+  const add = i => { if (i < 0 || seq.includes(i)) return; const last = seq.at(-1);
+    if (last !== undefined) { const mid = P.findIndex(([px, py]) => px === (P[last][0] + P[i][0]) / 2 && py === (P[last][1] + P[i][1]) / 2); if (mid >= 0 && !seq.includes(mid)) seq.push(mid); }
+    seq.push(i); paint(); };
+  svg.addEventListener('pointerdown', ev => { if (host.dataset.wait) return; ev.preventDefault(); svg.setPointerCapture(ev.pointerId); host.querySelector('.lkpat').classList.remove('bad'); host.querySelector('.lkpat').classList.add('drawing'); seq = []; drawing = true; add(hit(pt(ev))); });
+  svg.addEventListener('pointermove', ev => { if (!drawing) return; const p = pt(ev); add(hit(p));
+    if (seq.length) { const [x, y] = P[seq.at(-1)]; tail.setAttribute('x1', x); tail.setAttribute('y1', y); tail.setAttribute('x2', p[0]); tail.setAttribute('y2', p[1]); } });
+  const end = () => { if (!drawing) return; drawing = false; host.querySelector('.lkpat').classList.remove('drawing'); tail.setAttribute('x2', tail.getAttribute('x1')); tail.setAttribute('y2', tail.getAttribute('y1'));
+    const s = seq.slice(); setTimeout(() => { seq = []; paint(); }, 350);
+    if (!s.length) return; if (s.length < 4) { api.msg('至少要連 4 個點', true); return; } done('p:' + s.join('-')); };
+  svg.addEventListener('pointerup', end); svg.addEventListener('pointercancel', end);
+  const api = { msg: (t, bad) => { host.querySelector('.lkmsg').textContent = t; if (bad) { const d = host.querySelector('.lkpat'); d.classList.remove('bad', 'shake'); void d.offsetWidth; d.classList.add('bad', 'shake'); } } };
+  return api;
+}
+// the pad that fits how the lock is set: number keys or the dot grid
+export const lockPad = (host, kind, len, done, extra) => kind === 'pattern' ? patternPad(host, done, extra) : keypad(host, len, done, extra);
+
 export function showLock(onForgot) {
   const c = lockCfg(); if (!c?.hash || el) return;
   document.documentElement.classList.add('locked');
   el = document.createElement('div'); el.className = 'lockscr'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', '比記本已上鎖');
-  el.innerHTML = `<div class="lkbox"><div class="lkic">${LOCK_SVG}</div><b>輸入密碼</b><div class="lkhost"></div><button type="button" class="lkforgot">忘記密碼</button></div>`;
+  el.innerHTML = `<div class="lkbox"><div class="lkic">${LOCK_SVG}</div><b>${c.kind === 'pattern' ? '畫出圖形' : '輸入密碼'}</b><div class="lkhost"></div><button type="button" class="lkforgot">${c.kind === 'pattern' ? '忘記圖形' : '忘記密碼'}</button></div>`;
   document.body.appendChild(el);
   let fails = 0;
   const unlock = () => { el?.remove(); el = null; document.documentElement.classList.remove('locked'); };
   const tryBio = () => bioCheck().then(ok => ok && unlock()).catch(() => {});
   const host = el.querySelector('.lkhost');
-  const kp = keypad(host, c.len || 4, async pin => {
+  const kp = lockPad(host, c.kind, c.len || 4, async pin => {
     if (await checkPin(pin)) { unlock(); return; }
     fails++;
     if (fails >= 5) { host.dataset.wait = 1; kp.msg('錯太多次，30 秒後再試', true); setTimeout(() => { delete host.dataset.wait; fails = 0; kp.msg(''); }, 30000); }
-    else kp.msg('密碼不對', true);
+    else kp.msg(c.kind === 'pattern' ? '圖形不對' : '密碼不對', true);
   }, c.bio ? `<button type="button" class="lkbio" aria-label="Face ID／Touch ID">${FACE_SVG}</button>` : '');
   const bb = el.querySelector('.lkbio'); if (bb) bb.onclick = tryBio;
   el.querySelector('.lkforgot').onclick = () => {
-    if (!confirm('忘記密碼的話，要登出再重新登入帳號，App 鎖會關閉，之後可以重新設定。資料都在雲端，不會不見。要登出嗎？')) return;
+    if (!confirm('忘記密碼或圖形的話，要登出再重新登入帳號，App 鎖會關閉，之後可以重新設定。資料都在雲端，不會不見。要登出嗎？')) return;
     clearLock(); unlock(); onForgot?.();
   };
   if (c.bio && !document.hidden) tryBio();
