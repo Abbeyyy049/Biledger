@@ -88,7 +88,7 @@ const DEFAULT_CATS=[
   {id:'misc',name:'其他',subs:[['other','其他']]},
   {id:'income',name:'收入',kind:'in',subs:[['salary','薪資'],['rentin','租金收入'],['interest','利息／股息'],['refund','退款'],['gift','紅包／贈與'],['otherin','其他收入']]},
 ];
-const CFG_KEYS=['folders','assets','cats','methods','fields','jars','bills','buffer','currency','fyStart','budget','lastBackup','bankRules'];
+const CFG_KEYS=['folders','assets','cats','methods','fields','jars','bills','buffer','currency','fyStart','budget','lastBackup','bankRules','bankImports'];
 function defaultConfig(){
   return {v:4,folders:[{id:'f_me',name:'個人'}],assets:[],
     cats:DEFAULT_CATS.map(c=>({...c,subs:c.subs.map(([id,name])=>({id,name}))})),
@@ -107,6 +107,136 @@ function companyConfig(){
     mk('misc','其他',[['other','其他']])];
   c.methods=['銀行轉帳 Bank Transfer','BPAY','PayID','PayTo','自動扣款 Direct Debit','簽帳金融卡 Debit Card','信用卡 Credit Card','現金 Cash'];
   return c;
+}
+/* ---------- ledger templates: what the ledger is for × which country ----------
+   The country sets the currency, the financial year, local tax names and payment methods. */
+const REGIONS={
+  AU:{n:'澳洲',cur:'AUD',pfy:7,cfy:7,vat:'GST／BAS',corp:'公司所得稅',rates:'Council Rates',land:'土地稅 Land Tax',rego:'牌照／Rego',
+    methods:['銀行轉帳 Bank Transfer','BPAY','PayID','自動扣款 Direct Debit','簽帳金融卡 Debit Card','信用卡 Credit Card','現金 Cash','行動支付 Mobile Pay']},
+  TW:{n:'台灣',cur:'TWD',pfy:1,cfy:1,vat:'營業稅',corp:'營利事業所得稅',rates:'房屋稅',land:'地價稅',rego:'牌照稅／燃料費',
+    methods:['現金','信用卡','金融卡','銀行轉帳','自動扣款','行動支付（LINE Pay、街口、Apple Pay）','超商繳費']},
+  US:{n:'美國',cur:'USD',pfy:1,cfy:1,vat:'Sales Tax',corp:'公司所得稅',rates:'Property Tax',land:'其他財產稅',rego:'牌照／Registration',
+    methods:['簽帳金融卡 Debit Card','信用卡 Credit Card','銀行轉帳 ACH','Zelle','支票 Check','自動扣款 Autopay','現金 Cash']},
+  CA:{n:'加拿大',cur:'CAD',pfy:1,cfy:1,vat:'GST／HST',corp:'公司所得稅',rates:'Property Tax',land:'土地轉讓稅',rego:'牌照／Registration',
+    methods:['Debit（Interac）','信用卡 Credit Card','e-Transfer','自動扣款 Pre-authorized Debit','支票 Cheque','現金 Cash']},
+  UK:{n:'英國',cur:'GBP',pfy:4,cfy:4,vat:'VAT',corp:'Corporation Tax',rates:'Council Tax',land:'Business Rates',rego:'Road Tax／MOT',
+    methods:['簽帳金融卡 Debit Card','信用卡 Credit Card','銀行轉帳 Bank Transfer','自動扣款 Direct Debit','Standing Order','現金 Cash']},
+  NZ:{n:'紐西蘭',cur:'NZD',pfy:4,cfy:4,vat:'GST',corp:'公司所得稅',rates:'Council Rates',land:'其他財產稅',rego:'牌照／Rego・WOF',
+    methods:['EFTPOS','信用卡 Credit Card','銀行轉帳 Bank Transfer','自動扣款 Direct Debit','現金 Cash']},
+  HK:{n:'香港',cur:'HKD',pfy:4,cfy:4,vat:'',corp:'利得稅',rates:'差餉／地租',land:'物業稅',rego:'牌照費',
+    methods:['八達通','轉數快 FPS','信用卡','銀行轉賬','自動轉賬','PayMe／AlipayHK','現金']},
+  SG:{n:'新加坡',cur:'SGD',pfy:1,cfy:1,vat:'GST',corp:'公司所得稅',rates:'Property Tax',land:'其他財產稅',rego:'Road Tax／COE',
+    methods:['PayNow','NETS','GIRO 自動扣款','信用卡 Credit Card','銀行轉帳 Bank Transfer','現金 Cash']},
+  JP:{n:'日本',cur:'JPY',pfy:1,cfy:4,vat:'消費稅',corp:'法人稅',rates:'固定資產稅',land:'都市計畫稅',rego:'自動車稅／車檢',
+    methods:['現金','信用卡','IC 卡（Suica 等）','銀行轉帳','自動扣款 口座振替','行動支付（PayPay 等）']},
+  OTHER:{n:'其他地區',cur:'',pfy:1,cfy:1,vat:'營業稅／增值稅',corp:'公司所得稅',rates:'房屋稅',land:'土地稅',rego:'牌照／行照',
+    methods:['現金 Cash','信用卡 Credit Card','簽帳金融卡 Debit Card','銀行轉帳 Bank Transfer','自動扣款 Direct Debit','行動支付 Mobile Pay']},
+};
+const KINDS=[['personal','個人'],['family','家庭'],['company','公司／生意'],['rental','出租房產'],['travel','旅行']];
+function guessRegion(){const tz=Intl.DateTimeFormat().resolvedOptions().timeZone||'';
+  return tz.startsWith('Australia')?'AU':tz==='Asia/Taipei'?'TW':tz==='Pacific/Auckland'?'NZ':tz==='Asia/Hong_Kong'?'HK':tz==='Asia/Tokyo'?'JP':tz==='Asia/Singapore'?'SG':tz==='Europe/London'?'UK'
+    :/^America\/(Toronto|Vancouver|Edmonton|Winnipeg|Halifax|Regina|St_Johns|Montreal)/.test(tz)?'CA':/^America\/(New_York|Chicago|Denver|Los_Angeles|Phoenix|Anchorage|Detroit)|^Pacific\/Honolulu/.test(tz)?'US':'OTHER'}
+// the region a ledger most likely belongs to (for its import date format etc.)
+const ledgerRegion=()=>Object.keys(REGIONS).find(k=>REGIONS[k].cur&&REGIONS[k].cur===S.currency)||'OTHER';
+function templateConfig(kind,rg){
+  const R=REGIONS[rg]||REGIONS.OTHER,mk=(id,name,subs,kind)=>({id,name,...(kind?{kind}:{}),subs:subs.filter(Boolean).map(([sid,n])=>({id:sid,name:n}))});
+  let c;
+  if(kind==='company'&&rg==='AU')c=companyConfig(); // the original 澳洲公司 set, unchanged
+  else{
+    c=defaultConfig();c.methods=[...R.methods];
+    if(kind==='company'){
+      c.folders=[{id:'f_co',name:'公司'}];
+      c.cats=[
+        mk('income','營業收入',[['sales','銷售／服務收入'],['rentin','租金收入'],['interest','利息'],['refund','退款'],['otherin','其他收入']],'in'),
+        mk('ops','營運支出',[['rent','租金'],['homerepair','維修保養'],['elec','電費'],['water','水費'],['internet','網路／電話'],['homeins','保險'],['council',R.rates],['legal','會計／法律費'],['bankfee','銀行手續費'],['wages','薪資／工資'],['contract','外包／顧問'],['supplies','用品耗材'],['fuel','交通／車輛'],['ads','廣告行銷'],['subscr','軟體／訂閱']]),
+        mk('buy','資本支出',[['equip','設備'],['renovate','改建／裝修'],['property','土地／建物']]),
+        mk('taxes','稅務',[R.vat&&['gst',R.vat],['incometax',R.corp],['othertax','其他稅費']]),
+        mk('misc','其他',[['other','其他']])];
+    }else if(kind==='rental'){
+      c.folders=[{id:'f_prop',name:'房產'}];
+      c.cats=[
+        mk('income','收入',[['rentin','租金收入'],['bondin','押金'],['interest','利息'],['otherin','其他收入']],'in'),
+        mk('home','房產支出',[['mortgage','房貸利息'],['council',R.rates],['landtax',R.land],['bodycorp','管理費'],['water','水費'],['homeins','房屋險'],['homerepair','維修保養'],['garden','清潔／園藝'],['agentfee','仲介／代管費'],['legal','會計／律師費'],['ads','刊登廣告']]),
+        mk('buy','資本支出',[['renovate','改建／裝修'],['furniture','家具家電'],['housebuy','購屋']]),
+        mk('fee','稅費規費',[['stamp','印花稅／契稅'],['transferfee','過戶登記費'],['tax','其他稅金']]),
+        mk('misc','其他',[['other','其他']])];
+    }else if(kind==='travel'){
+      c.folders=[{id:'f_trip',name:'旅行'}];
+      c.cats=[
+        {...mk('trip','旅行',[['flight','機票'],['hotel','住宿'],['food','餐飲'],['transit','當地交通'],['fun','門票／活動'],['shopping','購物／伴手禮'],['travelins','旅遊保險'],['visa','簽證／網卡']]),color:'sky'},
+        mk('misc','其他',[['other','其他']]),
+        mk('income','收入',[['refund','退款'],['otherin','其他收入']],'in')];
+    }else{
+      c.cats.forEach(x=>x.subs.forEach(s=>{if(s.id==='council')s.name=R.rates;if(s.id==='rego')s.name=R.rego}));
+      if(kind==='family'){const life=c.cats.find(x=>x.id==='life');life.subs.push({id:'kids',name:'孩子'},{id:'pet',name:'寵物'},{id:'parents',name:'孝親費'})}
+    }
+  }
+  c.currency=R.cur||guessCurrency();
+  c.fyStart=kind==='company'?R.cfy:R.pfy;
+  return c;
+}
+// kind × country picker, used when a ledger is made and in 類別 → 套用範本
+function tplPickerHTML(st,copy){
+  const kinds=[...KINDS,...(copy?[['copy','複製目前帳本']]:[])];
+  return `<div class="label">這本帳本是記什麼的</div><div class="seg wrap" data-tk>${kinds.map(([k,l])=>`<button type="button" data-k="${k}" aria-pressed="${st.kind===k}">${l}</button>`).join('')}</div>
+    <div class="fgroup" data-trw${st.kind==='copy'?' hidden':''}><div class="f"><label>在哪個國家</label><select data-tr data-title="在哪個國家">${Object.entries(REGIONS).map(([k,r])=>`<option value="${k}"${st.region===k?' selected':''}>${r.n}</option>`).join('')}</select></div></div>
+    <div class="hint" data-tp></div>`;
+}
+function tplPreview(st){
+  if(st.kind==='copy')return '用目前這本帳本的類別、分組、付款方式、貨幣和財年，但不包含資產和紀錄。';
+  const c=templateConfig(st.kind,st.region),cn=CUR[c.currency]?.[0]||c.currency;
+  return `類別：${c.cats.map(x=>`${x.name}（${x.subs.slice(0,3).map(s=>s.name).join('、')}${x.subs.length>3?'…':''}）`).join('；')}。<br>貨幣：${cn}・財年從 ${c.fyStart} 月開始。之後都可以在設定裡改。`;
+}
+function bindTplPicker(root,st,onChange){
+  const paint=()=>{root.querySelector('[data-tp]').innerHTML=tplPreview(st);root.querySelector('[data-trw]').hidden=st.kind==='copy';onChange&&onChange()};
+  root.querySelectorAll('[data-tk] [data-k]').forEach(b=>b.onclick=()=>{st.kind=b.dataset.k;root.querySelectorAll('[data-tk] [data-k]').forEach(x=>x.setAttribute('aria-pressed',x===b));paint()});
+  const sel=root.querySelector('[data-tr]');sel.onchange=()=>{st.region=sel.value;paint()};
+  paint();
+}
+function tplConfigFor(st){
+  if(st.kind==='copy')return {...defaultConfig(),...clean({folders:S.folders,cats:S.cats,methods:S.methods,fields:S.fields,currency:S.currency,fyStart:S.fyStart})};
+  return templateConfig(st.kind,st.region);
+}
+// 類別 → 套用範本: bring back a template's categories (e.g. after a ledger was cleared)
+function applyTemplateSheet(){
+  const st={kind:S.cats.some(c=>c.id==='ops'||c.id==='taxes')?'company':'personal',region:ledgerRegion()};let mode='replace',meta=true;
+  openSheet('套用類別範本',`<div class="stack">${tplPickerHTML(st)}
+    <div class="label">怎麼套用</div><div class="seg wrap" id="tmode"><button type="button" data-m="replace" aria-pressed="true">換成範本的類別</button><button type="button" data-m="merge" aria-pressed="false">只補上缺少的</button></div>
+    <div class="fgroup" id="tmetaw"><div class="f"><label class="grow" style="width:auto">貨幣、財年、付款方式也一起換<span class="tiny muted" style="display:block" id="tmetah"></span></label><div class="seg" id="tmeta"><button type="button" data-v="1" aria-pressed="true">要</button><button type="button" data-v="0" aria-pressed="false">不要</button></div></div></div>
+    <div class="hint" id="tmh"></div></div>`,root=>{
+    const $=q=>root.querySelector(q);
+    const paint=()=>{const c=templateConfig(st.kind,st.region);
+      $('#tmetah').textContent=`${CUR[c.currency]?.[0]||c.currency}・財年 ${c.fyStart} 月開始`;
+      $('#tmh').textContent=mode==='replace'?'目前的類別會換成範本的。已經有紀錄、固定帳單在用的小類不會消失，會留在原本的大類或「其他」裡。自己改過的圖示和顏色會保留。按「套用」後幾秒內可以復原。':'保留目前所有類別，只把範本裡有、但目前沒有的大類和小類加進來。'};
+    bindTplPicker(root,st,paint);
+    root.querySelectorAll('#tmode [data-m]').forEach(b=>b.onclick=()=>{mode=b.dataset.m;root.querySelectorAll('#tmode [data-m]').forEach(x=>x.setAttribute('aria-pressed',x===b));paint()});
+    root.querySelectorAll('#tmeta [data-v]').forEach(b=>b.onclick=()=>{meta=b.dataset.v==='1';root.querySelectorAll('#tmeta [data-v]').forEach(x=>x.setAttribute('aria-pressed',x===b))});
+    $('#tapply').onclick=()=>{const c=templateConfig(st.kind,st.region);closeSheet();
+      withUndo(mode==='replace'?'已換成範本的類別':'已補上範本的類別',()=>{
+        S.cats=mode==='replace'?replaceCats(c.cats):mergeCats(S.cats,c.cats);
+        if(meta){S.currency=c.currency;S.fyStart=c.fyStart;S.methods=[...new Set([...c.methods,...S.methods.filter(m=>S.expenses.some(e=>e.method===m))])]}
+        if(!S.folders.length)S.folders=c.folders;
+      })};
+  },{label:'套用',id:'tapply'});
+}
+function mergeCats(cur,tpl){
+  const out=clean(cur),have=new Set(out.flatMap(c=>c.subs.map(s=>s.id)));
+  tpl.forEach(t=>{let c=out.find(x=>x.id===t.id);if(!c){c={...clean(t),subs:[]};out.push(c)}
+    t.subs.forEach(s=>{if(!have.has(s.id)){c.subs.push(clean(s));have.add(s.id)}})});
+  return out;
+}
+function replaceCats(tpl){
+  const out=clean(tpl),old=S.cats,oldSub={};old.forEach(c=>c.subs.forEach(s=>oldSub[s.id]={...s,cat:c.id}));
+  // keep icons / colours / settings people set on the same categories
+  out.forEach(c=>{const o=old.find(x=>x.id===c.id);if(o){['icon','color'].forEach(k=>{if(o[k])c[k]=o[k]})}
+    c.subs.forEach(s=>{const o=oldSub[s.id];if(o)['icon','period'].forEach(k=>{if(o[k]!==undefined)s[k]=o[k]})})});
+  const have=new Set(out.flatMap(c=>c.subs.map(s=>s.id)));
+  const used=new Set([...S.expenses,...(S.trash||[])].map(e=>e.sub).concat(S.bills.map(b=>b.sub)));
+  Object.values(oldSub).filter(s=>used.has(s.id)&&!have.has(s.id)).forEach(s=>{const {cat,...sub}=s;
+    let c=out.find(x=>x.id===cat);if(!c){const oc=old.find(x=>x.id===cat);const inc=oc?.kind==='in';c=out.find(x=>inc?x.kind==='in':x.id==='misc')||out.find(x=>!!x.kind===inc);
+      if(!c){c={id:inc?'income':'misc',name:inc?'收入':'其他',...(inc?{kind:'in'}:{}),subs:[]};out.push(c)}}
+    c.subs.push(sub);have.add(s.id)});
+  return out;
 }
 // fiscal year: named by the calendar year it starts in
 const fyStart=()=>+S.fyStart||1;
@@ -152,12 +282,12 @@ const buyName=()=>S.cats.find(c=>c.id==='buy')?.name||'購置';
 // asset icons: any icon from js/icons.js; for places, the nickname is shown in lists instead of the long address
 const PLACE=['house','apartment','land','shop','company','office','factory','barn'];
 // default icons for the built-in categories; people can pick their own (cat.icon / sub.icon)
-const CAT_DEF={life:'utensils',home:'house',util:'bolt',car:'car',ins:'shield',fee:'receipt',buy:'bag',misc:'dots',income:'income',ops:'company',taxes:'percent'};
+const CAT_DEF={trip:'plane',life:'utensils',home:'house',util:'bolt',car:'car',ins:'shield',fee:'receipt',buy:'bag',misc:'dots',income:'income',ops:'company',taxes:'percent'};
 const SUB_DEF={food:'utensils',grocery:'basket',shopping:'bag',medical:'medical',edu:'book',fun:'ticket',subscr:'subscr',rent:'key',mortgage:'bank',bodycorp:'apartment',council:'doc',homerepair:'wrench',garden:'sprout',
   elec:'bolt',water:'water',gas:'flame',internet:'wifi',phone:'phone',fuel:'fuel',parking:'parking',toll:'road',transit:'bus',service:'gear',carrepair:'wrench',rego:'plate',caracc:'box',license:'license',
   homeins:'shieldhome',carins:'shield',healthins:'heart',lifeins:'umbrella',stamp:'stamp',transferfee:'transfer',legal:'scale',firb:'bank',tax:'percent',housebuy:'house',carbuy:'car',deposit:'dollar',furniture:'sofa',other:'dots',
   salary:'cash',rentin:'key',interest:'chartup',refund:'refund',gift:'gift',otherin:'plusc',adsin:'billboard',farmin:'wheat',bankfee:'bank',wages:'team',contract:'contract',supplies:'box',ads:'ads',
-  equip:'hammer',renovate:'roller',property:'house',gst:'percent',incometax:'doc',landtax:'doc',othertax:'percent'};
+  equip:'hammer',sales:'shop',bondin:'key',agentfee:'contract',flight:'plane',hotel:'bed',travelins:'umbrella',visa:'globe',kids:'baby',pet:'pet',parents:'family',renovate:'roller',property:'house',gst:'percent',incometax:'doc',landtax:'doc',othertax:'percent'};
 const KCOLOR={ops:'car',taxes:'fee'};
 // colour keys (--k-<key> in styles.css); a category can pick its own (cat.color)
 const COLORS=['life','red','buy','rose','util','x','income','car','sky','home','indigo','ins','fee','misc'];
@@ -758,7 +888,7 @@ function renderJar(){
       ${j.desc?`<div class="small muted">${esc(j.desc)}</div>`:''}
       <div class="bal num">${money(bal)}</div>
       <div class="note">${bal<0?`負數代表餘額不足 <b class="num">${money(-bal)}</b>`:`還可以扣 ${money(bal)}`}・低於 <span class="num">${money0(j.alert)}</span> 會提醒你</div>
-      <div class="acts"><button class="btn primary sm" data-act="request" data-eo data-id="${j.id}">匯出明細</button><button class="btn sm" data-act="deposit" data-eo data-id="${j.id}">存入</button>${S.jars.length>1?`<button class="btn sm" data-act="xfer" data-eo data-id="${j.id}">互轉</button>`:''}<button class="btn sm" data-act="adjust" data-eo data-id="${j.id}">取出</button><label class="btn sm ghost" data-eo>匯入銀行明細<input type="file" accept=".csv,text/csv" hidden data-bankjar="${j.id}"></label></div>
+      <div class="acts"><button class="btn primary sm" data-act="request" data-eo data-id="${j.id}">匯出明細</button><button class="btn sm" data-act="deposit" data-eo data-id="${j.id}">存入</button>${S.jars.length>1?`<button class="btn sm" data-act="xfer" data-eo data-id="${j.id}">互轉</button>`:''}<button class="btn sm" data-act="adjust" data-eo data-id="${j.id}">取出</button><label class="btn sm ghost" data-eo>匯入銀行明細<input type="file" accept=".csv,.ofx,.qfx,.qif,.txt,text/csv" hidden data-bankjar="${j.id}"></label></div>
     </section>
     <div class="hint">記開銷時「從哪裡扣」選這個存錢罐，就會自動從這裡扣掉，不用再記第二次。</div>
     <div class="card list">${l.slice().reverse().map(r=>`<button class="item" data-act="${r.exp?'edit':'editmove'}" data-id="${r.exp?r.exp.id:r.mv.id}">
@@ -1018,7 +1148,7 @@ function renderSetup(){
     body=`<div class="hint">點小類可以改名、搬到別的大類或刪除；點「編輯」可以改大類名稱、設定它是支出還是收入、調整小類順序。</div>`+
       S.cats.map(c=>`<div class="card pad stack" style="gap:12px"><div class="row">${catIcon(c.id)}<b class="grow">${esc(c.name)}${c.kind==='in'?' <span class="pill acc">收入</span>':''}</b><button class="btn sm ghost" data-act="editcat" data-id="${c.id}">編輯</button></div>
         <div class="subgrid">${c.subs.map(x=>`<button class="stile" data-act="editsub" data-id="${x.id}">${catIcon(c.id,true,x.id)}<span class="ell">${esc(x.name)}</span>${cnt(x.id)?`<span class="tiny faint num">${cnt(x.id)}</span>`:''}</button>`).join('')}<button class="stile add" data-act="newsub" data-id="${c.id}">＋ 新增小類</button></div></div>`).join('')+
-      `<div class="inline"><button class="btn ghost" data-act="newcat">＋ 新增大類</button><button class="btn ghost" data-act="sortcats">調整大類順序</button></div>
+      `<div class="inline"><button class="btn ghost" data-act="newcat">＋ 新增大類</button><button class="btn ghost" data-act="sortcats">調整大類順序</button><button class="btn ghost" data-act="tplcats">套用範本…</button></div>
       <details class="card adv"${S.fields.length?' open':''}><summary class="srow"><b class="grow">進階設定</b><span class="tiny muted">自訂欄位${S.fields.length?`（${S.fields.length}）`:''}</span></summary>
         <div class="pad stack" style="gap:12px;padding-top:0"><div class="row"><b class="grow small">自訂欄位</b>${S.fields.length>1?'<button class="btn sm ghost" data-act="sortlist" data-id="fields">調整順序</button>':''}</div>
         <div class="small muted">需要多記一些資訊時才用，例如「發票號碼」「里程數」。新增後會出現在記一筆的最下面。</div>
@@ -1057,7 +1187,10 @@ function renderSetup(){
         <div class="srow xrow"><span class="grow"><b>完整帳本 Excel</b><span class="tiny muted" style="display:block">所有紀錄：總覽、收支明細、月度損益、年度類別、資產收支、存錢罐和預算。也是完整備份，可以用「匯入」還原。</span><span class="tiny" style="display:block;margin-top:2px;${backupDays()>30?'color:var(--warn)':'color:var(--muted)'}">${backupText()}</span></span><button class="btn primary sm" data-act="exportx">匯出</button></div>
         <div class="srow xrow"><span class="grow"><b>單月報表 Excel</b><span class="tiny muted" style="display:block">只有一個月：收支摘要、明細和收據照片，適合每月給家人或會計看。</span></span><button class="btn sm" data-tab="report">選月份</button></div>
         ${canEdit()?`<button class="item" data-act="trash"><span class="cic" style="--k:var(--muted)">${ICON.trash}</span><span class="grow"><b>最近刪除</b><span class="tiny muted" style="display:block">刪掉的紀錄保留 ${TRASH_DAYS} 天，可以救回</span></span><span class="tiny muted num">${trashItems().length||''}</span><span class="faint">›</span></button>`:''}
-        ${canEdit()?`<div class="srow xrow"><span class="grow"><b>匯入銀行明細</b><span class="tiny muted" style="display:block">CommBank、ANZ、NAB、Westpac 網銀下載的 CSV 檔。會自動判斷類別、跳過重複，確認後才加進帳本。</span><details class="how" style="margin-top:4px"><summary>怎麼下載 CSV</summary><div class="tiny muted">用瀏覽器登入網路銀行（手機 App 通常不能下載）→ 點帳戶 → 交易紀錄（Transactions）→ 選日期範圍 → Export／Download → 選 <b>CSV</b>。<br>CommBank：NetBank → 帳戶 → Export；ANZ：Internet Banking → Transactions → Download；NAB：Transaction history → Export；Westpac：Transactions → Export。</div></details></span><label class="btn sm"><input type="file" id="bankfile" accept=".csv,text/csv" hidden>選檔案</label></div>`:''}
+        ${canEdit()?`<div class="srow xrow"><span class="grow"><b>匯入銀行明細</b><span class="tiny muted" style="display:block">任何銀行或信用卡網銀下載的 CSV、OFX／QFX、QIF 檔（台灣、澳洲、美國、英國、日本…都可以）。會自動判斷類別、跳過重複，確認後才加進帳本。</span>
+          ${[...new Set([...(S.bankImports||[]).filter(i=>!i.undone).map(i=>i.jar||''),...S.expenses.filter(e=>e.bankRef).map(e=>e.src&&e.src!==NONE?e.src:'')])].map(j=>{const d=lastImported(j);return d?`<span class="tiny" style="display:block;margin-top:2px;color:var(--accent)">${esc(j?jarOf(j)?.name||'存錢罐':'不對應存錢罐')}：上次匯入到 ${slash(d)}</span>`:''}).join('')}
+          <details class="how" style="margin-top:4px"><summary>怎麼下載明細檔</summary><div class="tiny muted">用瀏覽器登入網路銀行（手機 App 常常不能下載）→ 帳戶 → 交易明細／Transactions → 選日期範圍 → 下載／匯出／Export → 選 <b>CSV</b>（或 Excel 旁邊的 CSV、OFX、QIF、Quicken、Money）。<br>Excel 檔（.xlsx）請先用 Excel 或 Numbers 另存成 CSV。<br>不同銀行的欄位不一樣也沒關係，匯入時可以在「檔案格式」指定哪一欄是日期、說明、金額。</div></details></span><label class="btn sm"><input type="file" id="bankfile" accept=".csv,.ofx,.qfx,.qif,.txt,text/csv" hidden>選檔案</label></div>
+        ${(S.bankImports||[]).some(i=>!i.undone)?`<button class="item" data-act="imports"><span class="cic" style="--k:var(--muted)">${ICON.in}</span><span class="grow"><b>匯入紀錄</b><span class="tiny muted" style="display:block">匯入錯了可以整批移除，不用清除帳本</span></span><span class="faint">›</span></button>`:''}`:''}
         <div class="srow"><span class="grow small muted">從 Excel 還原或搬家</span><label class="btn sm ghost" data-eo><input type="file" id="impfile" accept=".xlsx" hidden>匯入 Excel</label></div><div id="impwrap"></div></div>
 
       ${flags.length&&canEdit()?`<div class="card"><div class="srow"><b class="grow">匯入資料確認（${flags.length}）</b></div>
@@ -1158,6 +1291,8 @@ document.addEventListener('click',ev=>{
     cpick:()=>chartPicker(),
     cmode:()=>{C.mode=b.dataset.v;renderChart()}, crange:()=>{C.range=b.dataset.v==='all'?'all':+b.dataset.v;renderChart()},
     stab:()=>{setupTab=b.dataset.v;renderSetup()},
+    tplcats:()=>applyTemplateSheet(),
+    imports:()=>importsSheet(),
     fontdel:async()=>{await IDB.del('font').catch(()=>{});CUSTOM_FONT=null;if(PREFPREFS.font==='custom'){PREFS.font='system';B.setPrefs(USER.uid,{font:'system'})}applyFont(PREFS.font);renderSetup()},
     logout:()=>B.logout(),
     linkp:()=>B.linkProvider(id).then(()=>{toast('已連結');renderSetup()}).catch(e=>toast(e.message)),
@@ -1430,9 +1565,13 @@ function deleteAsset(a){
   });
 }
 function clearAllForm(del){
-  const WORD=del?'刪除':'清除';
+  const WORD=del?'刪除':'清除';let keep=!del;
+  const what=()=>keep?`・${S.expenses.length} 筆收支和它們的收據<br>・${S.moves.length} 筆存錢罐的存入／取出／互轉<br><span style="color:var(--accent)">保留：類別、資產、存錢罐、固定帳單、圖示和設定</span>`
+    :`・${S.expenses.length} 筆收支和它們的收據<br>・${S.jars.length} 個存錢罐和 ${S.moves.length} 筆存入／取出<br>・${S.assets.length} 個資產、類別、固定帳單、自己的圖示和所有設定`;
   openSheet(del?'刪除這本帳本':'清除這本帳本的資料',`<div class="form">
-    <div class="card pad stack" style="gap:8px"><b>這會永久刪除：</b><div class="small muted">・${S.expenses.length} 筆開銷和它們的收據<br>・${S.jars.length} 個存錢罐和 ${S.moves.length} 筆存入／調整<br>・${S.assets.length} 個資產、類別、固定帳單、自己的圖示和所有設定</div>
+    ${!del&&(S.bankImports||[]).some(i=>!i.undone)?'<div class="proto" style="text-align:left">如果只是銀行明細匯入錯了，不用清除帳本：到「設定 → 帳號 → 匯入紀錄」把那次匯入整批移除，再重新匯入就好。<div style="margin-top:8px"><button class="btn sm" id="cimp">打開匯入紀錄</button></div></div>':''}
+    ${del?'':`<div class="seg wrap" id="ckeep"><button type="button" data-v="1" aria-pressed="true">只清除紀錄</button><button type="button" data-v="0" aria-pressed="false">全部清除（連類別和設定）</button></div>`}
+    <div class="card pad stack" style="gap:8px"><b>這會永久刪除：</b><div class="small muted" id="cwhat">${what()}</div>
       <div class="small" style="color:var(--neg)">刪除後沒辦法復原。建議先匯出一份 Excel 備份，之後還可以匯入還原。</div>
       <div><button class="btn sm" id="cbak">先匯出 Excel 備份</button></div></div>
     <div class="fgroup"><div class="f"><label for="cword">確認</label><input id="cword" type="text" autocomplete="off" placeholder="請輸入「${WORD}」"></div></div>
@@ -1440,9 +1579,11 @@ function clearAllForm(del){
     <button class="btn danger" id="cgo" disabled>${del?'永久刪除這本帳本':'永久清除所有資料'}</button></div>`,root=>{
     const w=root.querySelector('#cword'),go=root.querySelector('#cgo');
     root.querySelector('#cbak').onclick=()=>doExport();
+    const ci=root.querySelector('#cimp');if(ci)ci.onclick=()=>importsSheet();
+    root.querySelectorAll('#ckeep [data-v]').forEach(b=>b.onclick=()=>{keep=b.dataset.v==='1';root.querySelectorAll('#ckeep [data-v]').forEach(x=>x.setAttribute('aria-pressed',x===b));root.querySelector('#cwhat').innerHTML=what()});
     w.oninput=()=>{go.disabled=w.value.trim()!==WORD};
     go.onclick=async()=>{if(w.value.trim()!==WORD)return;go.disabled=true;go.textContent='清除中…';
-      try{if(del){const name=LEDGER?.name;await B.deleteLedger();closeSheet();toast(`已刪除「${name}」`)}else{await B.clearAll();closeSheet();toast('已清除所有資料')}}
+      try{if(del){const name=LEDGER?.name;await B.deleteLedger();closeSheet();toast(`已刪除「${name}」`)}else{await B.clearAll(keep);if(keep){S.bankImports=[];saveCfg()}closeSheet();toast(keep?'已清除所有紀錄，類別和設定都還在':'已清除所有資料')}}
       catch(e){go.disabled=false;go.textContent=del?'永久刪除這本帳本':'永久清除所有資料';toast('沒有成功：'+(e.code||e.message))}};
   });
 }
@@ -1538,16 +1679,13 @@ function ledgerSheet(){
   });
 }
 function newLedgerForm(first){
+  const st={kind:'personal',region:ledgerRegion()};
   openSheet('新增帳本',`<div class="form"><div class="fgroup">
-    <div class="f"><label for="lname">名稱</label><input id="lname" type="text" placeholder="例如：公司帳本、我的帳本"></div>
-    <div class="f col"><label>從哪裡開始</label><div class="seg" id="ltpl">${[['general','一般記帳'],['company','澳洲公司'],...(LID?[['copy','複製目前的類別']]:[])].map(([k,l],i)=>`<button type="button" data-tpl="${k}" aria-pressed="${i===0}">${l}</button>`).join('')}</div></div></div>
-    <div class="hint" id="ltplhint"></div></div>`,root=>{
-    let tpl='general';const hints={general:'生活、住房、交通、保險等一般類別，財年從 1 月開始。',company:'營業收入、營運支出、資本支出、稅務（GST／BAS）等類別，財年從 7 月 1 日開始，貨幣是澳幣。',copy:'用目前這本帳本的類別和分組，但不包含資產和紀錄。'};
-    const paint=()=>{root.querySelector('#ltplhint').textContent=hints[tpl]};paint();
-    root.querySelectorAll('[data-tpl]').forEach(b=>b.onclick=()=>{tpl=b.dataset.tpl;root.querySelectorAll('[data-tpl]').forEach(x=>x.setAttribute('aria-pressed',x===b));paint()});
+    <div class="f"><label for="lname">名稱</label><input id="lname" type="text" placeholder="例如：公司帳本、我的帳本"></div></div>
+    ${tplPickerHTML(st,!!LID)}</div>`,root=>{
+    bindTplPicker(root,st);
     root.querySelector('#lnew').onclick=async ev=>{const name=root.querySelector('#lname').value.trim();if(!name){toast('請輸入名稱');return}
-      let cfg=tpl==='company'?companyConfig():defaultConfig();
-      if(tpl==='copy'){cfg={...defaultConfig(),...clean({folders:S.folders,cats:S.cats,methods:S.methods,fields:S.fields,currency:S.currency,fyStart:S.fyStart})}}
+      const cfg=tplConfigFor(st);
       ev.target.disabled=true;try{const id=await B.createLedger(name,clean(cfg));closeSheet();openLedger(id,'owner');go('home');toast(`已建立「${name}」`)}catch(e){ev.target.disabled=false;toast('沒有成功：'+(e.code||e.message))}};
   },{label:'建立',id:'lnew'});
 }
@@ -1570,7 +1708,7 @@ function ledgerSettingsCurrent(){
       ${invites.map(([k,r])=>`<div class="srow"><span class="grow"><span style="display:block">${esc(B.keyEmail(k))}</span><span class="tiny muted">已邀請，等對方登入・${ROLE_LABEL[r]}</span></span>${isOwner()?`<button class="btn sm ghost" data-uninvite="${esc(k)}">取消</button>`:''}</div>`).join('')}</div>
     ${isOwner()?'<div class="hint">被邀請的人用那個 Email 登入 Biledger（Google 或 Email 加密碼都可以；用 Email 加密碼的話要先驗證 Email），按右上角的帳本名稱，就會看到邀請。</div>':''}
     ${isOwner()?`<div class="card pad stack" style="gap:8px;border-color:color-mix(in srgb,var(--neg) 35%,var(--line))"><b style="color:var(--neg)">危險區域</b>
-      <div class="small muted">清除資料會刪掉這本帳本裡所有的紀錄、存錢罐、收據和設定，但帳本和成員還在。刪除帳本會連帳本本身一起刪掉。都沒辦法復原。</div>
+      <div class="small muted">清除資料可以只刪紀錄（保留類別和設定），或全部清除；帳本和成員都還在。刪除帳本會連帳本本身一起刪掉。都沒辦法復原。匯入銀行明細錯了，用「帳號 → 匯入紀錄」整批移除就好。</div>
       <div class="inline"><button class="btn danger sm" id="lclear">清除這本帳本的資料…</button><button class="btn danger sm" id="ldel">刪除這本帳本…</button></div></div>`
       :`<div class="card pad stack" style="gap:8px"><b>離開這本帳本</b><div class="small muted">離開後就看不到這本帳本了，要對方再邀請一次才能回來。</div><div id="lleavewrap"><button class="btn danger sm" id="lleave">離開</button></div></div>`}`;
 }
@@ -1643,103 +1781,247 @@ function viewExpense(e){
   });
 }
 
-/* ---------- 匯入銀行明細: CSV files from CommBank, ANZ, NAB, Westpac (and most others) ----------
-   Read on this device only. Columns are found by their names, or by their contents when the file has no header row.
-   Each imported row keeps the bank's description (orig) and a reference (bankRef) so the same row is never imported twice,
-   and the category picked for a merchant is remembered (cfg.bankRules) for next time. */
-function parseCSV(t){
+/* ---------- 匯入銀行明細: CSV, OFX/QFX or QIF from any bank or card ----------
+   Read on this device only. Columns are found by their names (English, 中文, 日本語 …) or by their contents;
+   when that guess is wrong the person can point at the right columns, date order and text encoding.
+   Each imported row keeps the bank's description (orig), a reference (bankRef) so the same row is never imported twice,
+   and the import it came from (imp) so a whole import can be taken back. The category picked for a merchant is
+   remembered (cfg.bankRules); each import is logged (cfg.bankImports) so the app knows the last day already imported. */
+function parseCSV(t,d=','){
   t=t.replace(/^﻿/,'');const rows=[];let row=[],f='',q=false;
   const end=()=>{row.push(f);f='';if(row.some(x=>x.trim()))rows.push(row.map(x=>x.trim()));row=[]};
   for(let i=0;i<t.length;i++){const c=t[i];
     if(q){if(c==='"'){if(t[i+1]==='"'){f+='"';i++}else q=false}else f+=c}
-    else if(c==='"')q=true;else if(c===','){row.push(f);f=''}
+    else if(c==='"')q=true;else if(c===d){row.push(f);f=''}
     else if(c==='\n'||c==='\r'){if(c==='\r'&&t[i+1]==='\n')i++;end()}else f+=c}
   end();return rows;
 }
+const csvDelim=t=>{const ls=t.split(/\r?\n/).filter(l=>l.trim()).slice(0,20),cnt=d=>ls.reduce((n,l)=>n+(l.replace(/"[^"]*"/g,'').split(d).length-1),0);
+  return [',',';','\t','|'].sort((a,b)=>cnt(b)-cnt(a))[0]};
 const MON={jan:1,feb:2,mar:3,apr:4,may:5,jun:6,jul:7,aug:8,sep:9,oct:10,nov:11,dec:12};
-function bankDate(v){
-  const s=String(v||'').trim(),y4=y=>+y<100?2000+ +y:+y,ok=(y,m,d)=>y>1990&&y<2100&&m>=1&&m<=12&&d>=1&&d<=31?`${y}-${pad(m)}-${pad(d)}`:null;let m;
-  if((m=s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/)))return ok(+m[1],+m[2],+m[3]);
-  if((m=s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})$/)))return ok(y4(m[3]),+m[2],+m[1]);
-  if((m=s.match(/^(\d{1,2})[ -]([A-Za-z]{3})[a-z]*[ -](\d{2}|\d{4})$/))&&MON[m[2].toLowerCase()])return ok(y4(m[3]),MON[m[2].toLowerCase()],+m[1]);
+// order: 'dmy' (most of the world) or 'mdy' (US); only matters for dates like 03/04/2025
+function bankDate(v,order='dmy'){
+  const s=String(v||'').trim().replace(/^'/,''),y4=y=>+y<100?2000+ +y:+y,ok=(y,m,d)=>y>1990&&y<2100&&m>=1&&m<=12&&d>=1&&d<=31?`${y}-${pad(m)}-${pad(d)}`:null;let m;
+  if((m=s.match(/^(\d{4})\s*[-/.年]\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})(?!\d)/)))return ok(+m[1],+m[2],+m[3]);
+  if((m=s.match(/^(\d{4})(\d{2})(\d{2})(?!\d{1,3}\b)/))||(m=s.match(/^(\d{4})(\d{2})(\d{2})\d{6}/)))return ok(+m[1],+m[2],+m[3]);
+  if((m=s.match(/^(1\d\d)\s*[-/.年]\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})(?!\d)/)))return ok(+m[1]+1911,+m[2],+m[3]); // 民國年 113/12/01
+  if((m=s.match(/^(\d{1,2})[-/.](\d{1,2})[-/.'](\d{2}|\d{4})(?!\d)/)))return order==='mdy'?ok(y4(m[3]),+m[1],+m[2]):ok(y4(m[3]),+m[2],+m[1]);
+  if((m=s.match(/^(\d{1,2})[ -]([A-Za-z]{3})[a-z]*\.?[ -,]+(\d{2}|\d{4})(?!\d)/))&&MON[m[2].toLowerCase()])return ok(y4(m[3]),MON[m[2].toLowerCase()],+m[1]);
+  if((m=s.match(/^([A-Za-z]{3})[a-z]*\.? (\d{1,2}),? (\d{4})(?!\d)/))&&MON[m[1].toLowerCase()])return ok(+m[3],MON[m[1].toLowerCase()],+m[2]);
   return null;
 }
-function bankNum(v){
-  let s=String(v??'').replace(/[$,\s]/g,''),neg=false;if(!s)return null;
+const anyDate=v=>bankDate(v,'dmy')||bankDate(v,'mdy');
+// which way round "03/04/2025" goes in this column; null when no value settles it
+function dateOrder(vals){let dm=0,md=0;vals.forEach(v=>{const m=String(v||'').trim().match(/^(\d{1,2})[-/.](\d{1,2})[-/.']\d{2,4}/);if(!m)return;if(+m[1]>12)dm++;if(+m[2]>12)md++});
+  return dm>md?'dmy':md>dm?'mdy':null}
+// dec: the decimal mark, '.' or ','
+function bankNum(v,dec='.'){
+  let s=String(v??'').trim(),neg=false;if(!s)return null;
   if(/^\(.*\)$/.test(s)){neg=true;s=s.slice(1,-1)}
-  if(/CR$/i.test(s))s=s.slice(0,-2);else if(/DR$/i.test(s)){neg=!neg;s=s.slice(0,-2)}
-  if(!/^[+-]?\d+(\.\d+)?$/.test(s))return null;const n=parseFloat(s);return neg?-n:n;
+  if(/\bCR\.?$/i.test(s))s=s.replace(/\s*CR\.?$/i,'');else if(/\bDR\.?$/i.test(s)){neg=!neg;s=s.replace(/\s*DR\.?$/i,'')}
+  s=s.replace(/[−–]/g,'-').replace(/\s+/g,'').replace(/^([+-]?)(?:[A-Z]{2,3}\$?|NT\$|US\$|[$€£¥₩₹]|元|円)/i,'$1').replace(/(?:[A-Z]{3}|元|円|[$€£¥₩₹])$/i,'');
+  if(/^-?[$€£¥₩₹]/.test(s))s=s.replace(/[$€£¥₩₹]/,'');
+  if(/^[\d.,]+-$/.test(s)){neg=!neg;s=s.slice(0,-1)}
+  s=dec===','?s.replace(/\./g,'').replace(',','.'):s.replace(/,/g,'');
+  if(!/^[+-]?\d+(\.\d+)?$/.test(s)&&!/^[+-]?\.\d+$/.test(s))return null;const n=parseFloat(s);return neg?-n:n;
 }
-function bankRows(text){
-  const rows=parseCSV(text);let i=0,head=null;
-  while(i<rows.length&&i<6&&!rows[i].some(bankDate)){head=rows[i];i++}
-  const data=rows.slice(i).filter(r=>r.some(bankDate));
-  if(!data.length)throw new Error('找不到交易紀錄。請確認是從網路銀行下載的 CSV 檔');
-  const n=Math.max(...data.map(r=>r.length)),cols=[...Array(n).keys()],sample=data.slice(0,60);
-  const frac=(c,fn)=>sample.filter(r=>fn(r[c])).length/sample.length;
-  const H=c=>(head?.[c]||'').toLowerCase(),find=re=>cols.find(c=>re.test(H(c)));
-  let dc=find(/date/);if(dc===undefined||frac(dc,bankDate)<.8)dc=cols.find(c=>frac(c,bankDate)>=.8);
-  const letters=c=>sample.reduce((t,r)=>t+((r[c]||'').match(/[A-Za-z一-鿿]/g)||[]).length,0);
-  let dsc=find(/narrative|description|transaction details|details|memo|particulars|payee/);
-  if(dsc===undefined)dsc=cols.filter(c=>c!==dc).sort((a,b)=>letters(b)-letters(a))[0];
-  const deb=find(/debit|withdraw/),cre=find(/credit|deposit/);let amt=deb!==undefined&&cre!==undefined?undefined:find(/amount/);
-  if(amt===undefined&&(deb===undefined||cre===undefined))amt=cols.find(c=>c!==dc&&c!==dsc&&!/balance/.test(H(c))&&frac(c,x=>bankNum(x)!==null)>=.9);
-  if(dc===undefined||(amt===undefined&&deb===undefined))throw new Error('看不懂這個檔案的欄位。請下載 CSV 格式的交易明細');
+const decMark=vals=>{let c=0,d=0;vals.forEach(v=>{v=String(v||'');if(/\d,\d{1,2}(\D*)$/.test(v)&&!/\.\d{1,2}(\D*)$/.test(v))c++;else if(/\d\.\d{1,2}(\D*)$/.test(v))d++});return c>d?',':'.'};
+const SIGN_OUT=/^(dr|d|debit|withdrawal|out|支出|支|提出|提款|轉出|出|出金|借|payment|purchase|charge)$/i,SIGN_IN=/^(cr|c|credit|deposit|in|收入|收|存入|轉入|入|入金|貸|refund)$/i;
+// any statement file → a plain table; OFX and QIF come back with ISO dates and one amount column
+function bankTable(text){
+  if(/<OFX>|OFXHEADER/i.test(text)){
+    const rows=text.split(/<STMTTRN>/i).slice(1).map(b=>{const g=t=>(b.match(new RegExp('<'+t+'>\\s*([^<\\r\\n]*)','i'))||[])[1]?.trim()||'';
+      const name=g('NAME'),memo=g('MEMO');return [bankDate(g('DTPOSTED'))||'',[name,memo&&memo!==name?memo:''].filter(Boolean).join(' ').replace(/&amp;/g,'&'),g('TRNAMT')]});
+    return {kind:'OFX',head:['Date','Description','Amount'],rows:rows.filter(r=>r[0])};
+  }
+  if(/^!Type:/im.test(text)){
+    const rows=text.split(/^\^\s*$/m).map(b=>{const g=c=>(b.match(new RegExp('^'+c+'(.*)$','m'))||[])[1]?.trim()||'';
+      const p=g('P'),m=g('M');return [g('D'),[p,m&&m!==p?m:''].filter(Boolean).join(' '),g('T')||g('U')]}).filter(r=>r[0]&&r[2]);
+    return {kind:'QIF',head:['Date','Description','Amount'],rows};
+  }
+  const rows=parseCSV(text,csvDelim(text));let i=0,head=null;
+  while(i<rows.length&&i<15&&!rows[i].some(anyDate)){head=rows[i];i++}
+  return {kind:'CSV',head,rows:rows.slice(i).filter(r=>r.some(anyDate))};
+}
+const HD={date:/date|日期|交易日|記帳日|入帳日|交易時間|日付|取引日|datum|fecha|data|날짜|거래일/,
+  desc:/narrative|description|transaction details|details|particulars|payee|merchant|摘要|說明|说明|交易內容|交易内容|交易說明|內容|内容|對象|对方|商店|特店|明細|お取引内容|取引内容|verwendungszweck|beschreibung|omschrijving|libell|concepto|적요|내용|name/,
+  memo:/memo|備註|备注|附言|remark|note|reference|用途/,
+  bal:/balance|餘額|余额|結餘|残高|saldo|잔액|solde/,
+  deb:/debit|withdraw|支出|提款|支取|付款|扣款|轉出|转出|お支払|出金|ausgang|soll|cargo|출금|paid out|money out/,
+  cre:/credit|deposit|存入|收入|轉入|转入|入金|お預り|預入|eingang|haben|abono|입금|paid in|money in/,
+  amt:/amount|金額|金额|betrag|montant|importe|금액|value|sum/,
+  sign:/dr\/cr|debit\/credit|d\/c|cr\/dr|type|借貸|收支|入出|類型|类型/};
+// guess which column is which
+function bankAuto(tb){
+  const {head,rows}=tb,n=Math.max(0,...rows.map(r=>r.length)),cols=[...Array(n).keys()],sample=rows.slice(0,80);
+  const frac=(c,fn)=>sample.length?sample.filter(r=>fn(r[c])).length/sample.length:0;
+  const H=c=>(head?.[c]||'').toLowerCase(),find=(re,not)=>cols.find(c=>re.test(H(c))&&!HD.bal.test(H(c))&&!(not&&not.includes(c)));
+  let dc=find(HD.date);if(dc===undefined||frac(dc,anyDate)<.8)dc=cols.find(c=>frac(c,anyDate)>=.8);
+  const letters=c=>sample.reduce((t,r)=>t+((r[c]||'').match(/[A-Za-z぀-ヿ一-鿿가-힯]/g)||[]).length,0);
+  const isNumCol=c=>frac(c,x=>bankNum(x)!==null)>=.9;
+  let dsc=find(HD.desc,[dc]);if(dsc===undefined||!letters(dsc))dsc=cols.filter(c=>c!==dc&&!isNumCol(c)).sort((a,b)=>letters(b)-letters(a))[0];
+  let dsc2=find(HD.memo,[dc,dsc]);if(dsc2!==undefined&&!letters(dsc2))dsc2=undefined;
+  let deb=find(HD.deb,[dc,dsc]),cre=find(HD.cre,[dc,dsc,deb]);
+  let amt=deb!==undefined&&cre!==undefined?undefined:find(HD.amt,[dc,dsc]);
+  if(amt===undefined&&(deb===undefined||cre===undefined)){deb=cre=undefined;amt=cols.find(c=>c!==dc&&c!==dsc&&!HD.bal.test(H(c))&&isNumCol(c))}
+  let sign=cols.find(c=>c!==dc&&c!==dsc&&c!==amt&&frac(c,x=>SIGN_OUT.test(String(x||'').trim())||SIGN_IN.test(String(x||'').trim()))>=.8);
+  if(sign===undefined)sign=find(HD.sign,[dc,dsc,amt,deb,cre]);
+  if(sign!==undefined&&!(frac(sign,x=>SIGN_OUT.test(String(x||'').trim())||SIGN_IN.test(String(x||'').trim()))>=.8))sign=undefined;
+  const numCols=[amt,deb,cre].filter(c=>c!==undefined);
+  const dec=decMark(sample.flatMap(r=>numCols.map(c=>r[c])));
+  const order=tb.kind==='OFX'?'dmy':dateOrder(rows.map(r=>r[dc]))||(['US'].includes(ledgerRegion())?'mdy':'dmy');
+  const ambiguous=tb.kind!=='OFX'&&dc!==undefined&&!dateOrder(rows.map(r=>r[dc]))&&rows.some(r=>/^\d{1,2}[-/.]\d{1,2}[-/.']\d{2,4}/.test(String(r[dc]||'').trim()));
+  const allPos=amt!==undefined&&sign===undefined&&tb.kind!=='OFX'&&rows.length>1&&rows.every(r=>!(bankNum(r[amt],dec)<0));
+  return {dc,dsc,dsc2,amt,deb,cre,sign,dec,order,ambiguous,allPos,flip:false,n};
+}
+// table + column choices → transactions
+function bankApply(tb,m){
+  if(m.dc===undefined||(m.amt===undefined&&m.deb===undefined&&m.cre===undefined))return [];
   const seen={};
-  return data.map(r=>{const date=bankDate(r[dc]);let a=amt!==undefined?bankNum(r[amt]):(Math.abs(bankNum(r[cre])||0)-Math.abs(bankNum(r[deb])||0));
-    const desc=(r[dsc]||'').replace(/\s+/g,' ').trim();a=Math.round((a||0)*100)/100;
+  return tb.rows.map(r=>{const date=bankDate(r[m.dc],m.order);let a;
+    if(m.amt!==undefined){a=bankNum(r[m.amt],m.dec)||0;
+      if(m.sign!==undefined){const w=String(r[m.sign]||'').trim();a=Math.abs(a)*(SIGN_OUT.test(w)?-1:SIGN_IN.test(w)?1:Math.sign(a)||1)}
+      else if(m.flip)a=-a}
+    else a=Math.abs(bankNum(r[m.cre],m.dec)||0)-Math.abs(bankNum(r[m.deb],m.dec)||0);
+    const desc=[r[m.dsc],m.dsc2!==undefined?r[m.dsc2]:''].map(x=>(x||'').replace(/\s+/g,' ').trim()).filter((x,i,a)=>x&&a.indexOf(x)===i).join(' ｜ ');
+    a=Math.round(a*100)/100;
     const base=`${date}|${a}|${desc.toLowerCase()}`,k=seen[base]=(seen[base]||0)+1;
     return {date,amount:a,desc,ref:base+'|'+k}}).filter(x=>x.date&&x.amount);
 }
+// kept for older callers/tests: text → transactions with the automatic guess
+function bankRows(text){const tb=bankTable(text);if(!tb.rows.length)throw new Error('找不到交易紀錄。請確認是從網路銀行下載的 CSV、OFX 或 QIF 檔');return bankApply(tb,bankAuto(tb))}
+// read the file in the right text encoding (Taiwan banks often use Big5, Japanese ones Shift_JIS)
+const ENCODINGS=[['utf-8','UTF-8（大部分）'],['big5','Big5（繁體中文）'],['gbk','GBK（簡體中文）'],['shift_jis','Shift_JIS（日文）'],['euc-kr','EUC-KR（韓文）'],['windows-1252','Western（歐美舊系統）']];
+function decodeBank(buf,enc){
+  if(enc)return new TextDecoder(enc).decode(buf);
+  try{return new TextDecoder('utf-8',{fatal:true}).decode(buf)}catch(e){}
+  const pref={TWD:'big5',HKD:'big5',CNY:'gbk',JPY:'shift_jis',KRW:'euc-kr'}[S.currency];
+  for(const e of [pref,'big5','shift_jis','gbk','euc-kr','windows-1252'].filter(Boolean)){try{return new TextDecoder(e,{fatal:true}).decode(buf)}catch(x){}}
+  return new TextDecoder('windows-1252').decode(buf);
+}
 // merchant key: the first words of the description without card numbers, dates and states
-const bankKey=d=>String(d||'').toLowerCase().replace(/value date.*$/,' ').replace(/\b(card|xx+\d*|aus|au|nsw|qld|vic|sa|wa|tas|nt|act|pty|ltd)\b/g,' ')
-  .replace(/[^a-z一-鿿 ]+/g,' ').replace(/\s+/g,' ').trim().split(' ').filter(w=>w.length>1).slice(0,3).join(' ');
-const BANK_OUT=[[/woolworths|coles|aldi|\biga\b|costco|harris farm|foodworks|asian grocer/,'grocery'],[/uber ?eats|doordash|menulog|mcdonald|kfc|hungry jack|cafe|coffee|restaurant|sushi|domino|pizza|guzman|grill'?d|subway|bakery|noodle|ramen|bubble tea|chatime|gong cha/,'food'],
-  [/origin|\bagl\b|energy ?australia|alinta|red energy|simply energy|powershop|ergon|energex|momentum energy/,'elec'],[/urban utilities|unitywater|water/,'water'],[/\bgas\b|elgas|origin lpg/,'gas'],
-  [/telstra|optus|vodafone|belong|amaysim|boost mobile|lebara|felix mobile|aldi mobile/,'phone'],[/aussie broadband|\btpg\b|iinet|superloop|\bdodo\b|launtel|\bnbn\b|internode/,'internet'],
-  [/netflix|spotify|disney|\bstan\b|youtube|apple\.com|icloud|google|openai|chatgpt|anthropic|claude|binge|kayo|prime video|microsoft|adobe|quizlet/,'subscr'],
-  [/ampol|caltex|\bbp\b|shell|7-?eleven|puma|united petrol|liberty|metro petroleum|supercharg|evie|chargefox/,'fuel'],[/translink|\bopal\b|myki|go card|\buber\b(?! ?eats)|didi|taxi|13cabs|qantas|virgin|jetstar/,'transit'],
-  [/parking|care park|carepark/,'parking'],[/linkt|e-?toll|citylink|transurban|go via/,'toll'],[/chemist|pharmacy|priceline|medical|clinic|doctor|dental|physio|pathology|hospital/,'medical'],
-  [/bunnings|ikea|kmart|target|big w|officeworks|jb ?hi|harvey norman|good guys|amazon|ebay|uniqlo|myer|david jones|temu|shein/,'shopping'],[/hoyts|event cinema|cinema|ticketek|ticketmaster|steam|playstation|nintendo/,'fun'],
-  [/university|tafe|school|\buq\b|\bqut\b|griffith|tuition/,'edu'],[/\brent\b|ray white|lj hooker|harcourts|property management|realestate/,'rent'],[/council|rates/,'council'],[/body corp|strata/,'bodycorp'],
-  [/transport and main roads|\btmr\b|rego|registration|service nsw|vicroads/,'rego'],[/mycar|ultra ?tune|mechanic|tyre|car service|midas/,'service'],
-  [/nib|bupa|medibank|\bhcf\b|\bahm\b|health insurance/,'healthins'],[/aami|nrma|racq|racv|budget direct|allianz|qbe|suncorp|youi|bingle|\bgio\b|insurance/,'carins']];
-const BANK_IN=[[/salary|payroll|wage|\bpay\b|centrelink/,'salary'],[/interest|bonus interest/,'interest'],[/dividend|distribution/,'interest'],[/refund|reversal|cashback|return/,'refund'],[/rent|ray white|lj hooker|harcourts|property/,'rentin']];
-const BANK_XFER=/transfer|\btfr\b|osko|payid|fast transfer|internal|own account|to saver|from saver|savings|netbank|anz internet|nab internet|westpac online|cash deposit|atm/;
+const bankKey=d=>String(d||'').toLowerCase().replace(/value date.*$/,' ').replace(/\b(card|xx+\d*|aus|au|nsw|qld|vic|sa|wa|tas|nt|act|pty|ltd|usa|us|uk|gbr|twn|tw)\b/g,' ')
+  .replace(/[^a-z぀-ヿ一-鿿가-힯 ]+/g,' ').replace(/\s+/g,' ').trim().split(' ').filter(w=>w.length>1||/[^\x00-\x7f]/.test(w)).slice(0,3).join(' ');
+const BANK_OUT=[[/woolworths|coles|aldi|\biga\b|costco|harris farm|foodworks|asian grocer|walmart|kroger|safeway|trader joe|whole foods|publix|tesco|sainsbury|asda|morrisons|waitrose|lidl|countdown|pak ?n ?save|new world|fairprice|全聯|家樂福|好市多|美廉社|頂好|愛買|超市|イオン|西友|ライフ/,'grocery'],
+  [/uber ?eats|doordash|menulog|grubhub|deliveroo|foodpanda|mcdonald|kfc|hungry jack|starbucks|cafe|coffee|restaurant|sushi|domino|pizza|guzman|grill'?d|subway|bakery|noodle|ramen|bubble tea|chatime|gong cha|chipotle|pret|greggs|餐|飲|咖啡|麵|飯|小吃|手搖|星巴克|麥當勞|摩斯|吉野家|すき家|松屋/,'food'],
+  [/origin|\bagl\b|energy ?australia|alinta|red energy|simply energy|powershop|ergon|energex|momentum energy|british gas|octopus energy|edf|e\.on|pg&e|con ?edison|duke energy|台電|電費|電力|東京電力|関西電力/,'elec'],[/urban utilities|unitywater|thames water|water|自來水|水費|水道/,'water'],[/\bgas\b|elgas|origin lpg|瓦斯|天然氣|ガス/,'gas'],
+  [/telstra|optus|vodafone|belong|amaysim|boost mobile|lebara|felix mobile|aldi mobile|verizon|at&t|t-?mobile|\bee\b|\bo2\b|singtel|starhub|中華電信|台灣大哥大|遠傳|台灣之星|亞太電信|docomo|softbank|\bau\b/,'phone'],[/aussie broadband|\btpg\b|iinet|superloop|\bdodo\b|launtel|\bnbn\b|internode|comcast|xfinity|spectrum|\bbt\b|virgin media|hinet|凱擘|寬頻/,'internet'],
+  [/netflix|spotify|disney|\bstan\b|youtube|apple\.com|icloud|google|openai|chatgpt|anthropic|claude|binge|kayo|prime video|microsoft|adobe|quizlet|hulu|hbo|kkbox|line music/,'subscr'],
+  [/ampol|caltex|\bbp\b|shell|7-?eleven|puma|united petrol|liberty|metro petroleum|supercharg|evie|chargefox|chevron|exxon|mobil|texaco|esso|中油|台塑石油|加油|eneos|出光/,'fuel'],[/translink|\bopal\b|myki|go card|\buber\b(?! ?eats)|didi|lyft|taxi|13cabs|qantas|virgin|jetstar|\btfl\b|oyster|悠遊卡|一卡通|捷運|高鐵|台鐵|客運|計程車|suica|pasmo|jr東日本|地下鉄/,'transit'],
+  [/parking|care park|carepark|停車|駐車/,'parking'],[/linkt|e-?toll|citylink|transurban|go via|e-?zpass|遠通|etc|國道|高速/,'toll'],[/chemist|pharmacy|priceline|medical|clinic|doctor|dental|physio|pathology|hospital|cvs|walgreens|boots|藥局|診所|醫院|牙醫|薬局|病院/,'medical'],
+  [/bunnings|ikea|kmart|target|big w|officeworks|jb ?hi|harvey norman|good guys|amazon|ebay|uniqlo|myer|david jones|temu|shein|best buy|argos|蝦皮|momo|pchome|博客來|無印|楽天|ユニクロ|ニトリ/,'shopping'],[/hoyts|event cinema|cinema|ticketek|ticketmaster|steam|playstation|nintendo|威秀|電影|影城|kktix|映画/,'fun'],
+  [/university|tafe|school|\buq\b|\bqut\b|griffith|tuition|學費|補習|大學|学費/,'edu'],[/\brent\b|ray white|lj hooker|harcourts|property management|realestate|房租|租金|家賃/,'rent'],[/council|rates|房屋稅|地價稅|固定資産税/,'council'],[/body corp|strata|hoa|管理費|管理費/,'bodycorp'],
+  [/transport and main roads|\btmr\b|rego|registration|service nsw|vicroads|\bdmv\b|dvla|牌照稅|燃料費|監理/,'rego'],[/mycar|ultra ?tune|mechanic|tyre|car service|midas|jiffy|保養廠|車檢|車検/,'service'],
+  [/nib|bupa|medibank|\bhcf\b|\bahm\b|health insurance|健保|健康保険/,'healthins'],[/aami|nrma|racq|racv|budget direct|allianz|qbe|suncorp|youi|bingle|\bgio\b|geico|state farm|progressive|insurance|保險|保険/,'carins'],
+  [/fee|手續費|手数料|service charge|account fee/,'bankfee']];
+const BANK_IN=[[/salary|payroll|wage|\bpay\b|centrelink|薪資|薪轉|薪水|給与|給料/,'salary'],[/interest|bonus interest|利息|利子/,'interest'],[/dividend|distribution|股息|股利|配当/,'interest'],[/refund|reversal|cashback|return|退款|退費|返金/,'refund'],[/rent|ray white|lj hooker|harcourts|property|租金|家賃/,'rentin']];
+const BANK_XFER=/transfer|\btfr\b|osko|payid|fast transfer|internal|own account|to saver|from saver|savings|netbank|anz internet|nab internet|westpac online|cash deposit|\batm\b|zelle to self|轉帳|转账|跨行|自行|提款|存款|振替|振込|atm/;
 function bankGuess(r){
   const out=r.amount<0,txt=r.desc.toLowerCase(),key=bankKey(r.desc),M=subMap(),okSub=x=>M[x]&&isInSub(x)===!out;
   const rule=S.bankRules?.[key];if(rule&&(rule.sub==='__move'||okSub(rule.sub)))return {sub:rule.sub,asset:rule.asset||'',how:'上次的選擇'};
   const hist=S.expenses.filter(e=>e.orig&&bankKey(e.orig)===key&&okSub(e.sub)).sort((a,b)=>a.date<b.date?1:-1)[0];
   if(hist)return {sub:hist.sub,asset:hist.asset||'',how:'之前的紀錄'};
+  const kw=()=>{for(const [re,x] of out?BANK_OUT:BANK_IN)if(re.test(txt)&&okSub(x))return {sub:x,asset:'',how:'自動判斷'}};
+  // money coming in: a salary or refund word beats the generic "transfer" wording many banks use
+  if(!out){const k=kw();if(k)return k}
   if(BANK_XFER.test(txt))return {sub:'__move',asset:'',how:'看起來是轉帳'};
-  for(const [re,x] of out?BANK_OUT:BANK_IN)if(re.test(txt)&&okSub(x))return {sub:x,asset:'',how:'自動判斷'};
+  const k=kw();if(k)return k;
   const fb=out?(okSub('other')?'other':S.cats.find(c=>c.kind!=='in'&&c.subs.length)?.subs.at(-1)?.id):(okSub('otherin')?'otherin':S.cats.find(c=>c.kind==='in'&&c.subs.length)?.subs.at(-1)?.id);
   return {sub:fb||'',asset:'',how:'',unsure:true};
 }
+// the last day already imported for a bank account (a jar, or '' for none)
+function lastImported(jar){
+  const live=S.bankImports?.filter(i=>!i.undone&&(i.jar||'')===(jar||'')).map(i=>i.to)||[];
+  const recs=[...S.expenses.filter(e=>e.bankRef&&(e.src===jar||(!jar&&(!e.src||e.src===NONE)))),...S.moves.filter(m=>m.bankRef&&m.jar===jar&&jar)].map(x=>x.date);
+  return [...live,...recs].filter(Boolean).sort().at(-1)||null;
+}
+const lastImportText=jar=>{const d=lastImported(jar);return d?`上次匯入到 <b>${slash(d)}</b>，下次從 <b>${slash(addDays(d,1))}</b> 開始下載就好。`:'這個帳戶還沒有匯入過。'};
+// take back a whole import: its records go to 最近刪除
+function undoImport(id){
+  const t=Date.now(),es=S.expenses.filter(e=>e.imp===id),ms=S.moves.filter(m=>m.imp===id),im=S.bankImports?.find(x=>x.id===id);
+  es.forEach(e=>{e.deleted=t;B.putExpense(clean(e)).catch(fail)});ms.forEach(m=>{m.deleted=t;B.putMove(clean(m)).catch(fail)});
+  S.expenses=S.expenses.filter(e=>!es.includes(e));S.moves=S.moves.filter(m=>!ms.includes(m));
+  S.trash=[...(S.trash||[]),...es];S.movesTrash=[...(S.movesTrash||[]),...ms];
+  if(im)im.undone=t;saveCfg();rerender();
+  undoToast(`已移除這次匯入的 ${es.length+ms.length} 筆，可以在「最近刪除」救回`,()=>{
+    es.forEach(e=>{delete e.deleted;B.putExpense(clean(e)).catch(fail)});ms.forEach(m=>{delete m.deleted;B.putMove(clean(m)).catch(fail)});
+    S.expenses.push(...es);S.moves.push(...ms);S.trash=S.trash.filter(x=>!es.includes(x));S.movesTrash=S.movesTrash.filter(x=>!ms.includes(x));
+    if(im)delete im.undone;saveCfg();rerender();toast('已救回')});
+}
+function importsSheet(){
+  const list=()=>(S.bankImports||[]).filter(i=>!i.undone).slice().reverse();
+  openSheet('匯入紀錄',`<div class="stack"><div class="hint">每次匯入銀行明細都會記在這裡。匯入錯了（選錯帳戶、類別亂掉），可以整批移除後重新匯入，不用清除帳本。移除的紀錄會放到「最近刪除」${TRASH_DAYS} 天。</div><div class="card" id="implist"></div></div>`,root=>{
+    const draw=()=>{const L=list();root.querySelector('#implist').innerHTML=L.map(i=>{const n=S.expenses.filter(e=>e.imp===i.id).length+S.moves.filter(m=>m.imp===i.id).length;
+      return `<div class="srow xrow"><span class="grow"><b>${esc(i.jar?jarOf(i.jar)?.name||'存錢罐':'不對應存錢罐')}・${slash(i.from)}–${slash(i.to)}</b><span class="tiny muted" style="display:block">${md(iso(new Date(i.at)))} 匯入${i.file?`・${esc(i.file)}`:''}・目前還有 ${n} 筆</span></span>
+        <span id="impw${i.id}">${n?`<button class="btn sm danger" data-undo="${i.id}">整批移除</button>`:''}</span></div>`}).join('')||'<div class="empty">還沒有匯入過</div>';
+      root.querySelectorAll('[data-undo]').forEach(b=>b.onclick=()=>confirmIn(root.querySelector('#impw'+b.dataset.undo),()=>{undoImport(b.dataset.undo);draw()}));};
+    draw();
+  });
+}
 async function bankImport(file,jarHint){
-  let rows;try{rows=bankRows(await file.text())}catch(e){toast(e.message);return}
-  const refs=new Set([...S.expenses,...(S.trash||[]),...S.moves,...(S.movesTrash||[])].map(x=>x.bankRef).filter(Boolean));
-  let jar=jarHint&&jarOf(jarHint)?jarHint:S.jars[0]?.id||'';
-  const items=rows.sort((a,b)=>a.date<b.date?1:-1).map(r=>{const g=bankGuess(r);let on=true,flag='';
+  let buf;try{buf=await file.arrayBuffer()}catch(e){toast('讀不到這個檔案');return}
+  let enc='',text=decodeBank(buf),tb=bankTable(text);
+  if(!tb.rows.length){toast('找不到交易紀錄。請確認是從網路銀行下載的 CSV、OFX 或 QIF 檔');return}
+  let map=bankAuto(tb);
+  const refs=new Set([...S.expenses,...S.moves,...[...(S.trash||[]),...(S.movesTrash||[])].filter(x=>!x.imp||!S.bankImports?.find(i=>i.id===x.imp)?.undone)].map(x=>x.bankRef).filter(Boolean));
+  let jar=jarHint&&jarOf(jarHint)?jarHint:S.jars[0]?.id||'',items=[],view='all';
+  const build=()=>{items=bankApply(tb,map).sort((a,b)=>a.date<b.date?1:-1).map(r=>{const g=bankGuess(r);let on=true,flag='';
     if(refs.has(r.ref)){on=false;flag='已經匯入過'}
     else if(S.expenses.some(e=>!e.bankRef&&Math.abs(+e.amount-Math.abs(r.amount))<0.005&&isIn(e)===(r.amount>0)&&Math.abs(diff(e.date,r.date))<=3)){on=false;flag='可能已經記過'}
-    return {...r,...g,on,flag,dup:flag==='已經匯入過'}});
-  let view='all';
+    return {...r,...g,on,flag}})};
+  build();
   const subLabel=it=>it.sub==='__move'?'存錢罐轉帳':it.sub?subName(it.sub):'選類別';
+  const colOpts=(sel,none)=>(none?`<option value=""${sel===undefined?' selected':''}>${none}</option>`:'')+[...Array(map.n).keys()].map(c=>{const h=tb.head?.[c],ex=tb.rows.find(r=>r[c])?.[c]||'';
+    return `<option value="${c}"${sel===c?' selected':''}>${esc(h?`${h}`:`第 ${c+1} 欄`)}${ex?`（例：${esc(String(ex).slice(0,18))}）`:''}</option>`}).join('');
   openSheet('匯入銀行明細',`<div class="stack">
+    <div class="small muted">匯入到「<b>${esc(LEDGER?.name||'這本帳本')}</b>」帳本・${esc(file.name)}</div>
     <div class="fgroup"><div class="f"><label for="bkjar">這是哪個帳戶</label><select id="bkjar" data-title="這份明細是哪個帳戶">${S.jars.map(j=>`<option value="${j.id}"${j.id===jar?' selected':''}>${esc(j.name)}</option>`).join('')}<option value=""${jar?'':' selected'}>不對應存錢罐</option></select></div></div>
+    <div class="hint" id="bklast"></div>
     <div class="hint">選這個銀行帳戶對應的存錢罐：支出會從罐子扣、收入存進罐子，罐子餘額就會跟銀行一致。標成「存錢罐轉帳」的是自己帳戶之間搬錢，不算收入或支出。</div>
+    <details class="card adv" id="bkmapw"><summary class="srow"><b class="grow">檔案格式</b><span class="tiny muted" id="bkmaps"></span></summary><div class="pad stack" style="gap:10px;padding-top:0" id="bkmap"></div></details>
     <div class="seg wrap" id="bkf"></div>
     <div class="card list" id="bklist"></div>
     <div id="bkpick" hidden></div></div>`,root=>{
     const $=q=>root.querySelector(q);
+    const paintLast=()=>{$('#bklast').innerHTML=lastImportText(jar)};
+    const ok=()=>map.dc!==undefined&&(map.amt!==undefined||(map.deb!==undefined&&map.cre!==undefined));
+    const drawMap=()=>{
+      const two=map.amt===undefined;
+      $('#bkmaps').textContent=ok()?`${tb.kind}${tb.kind==='OFX'?'':`・${map.order==='mdy'?'月/日/年':'日/月/年'}`}${map.ambiguous?'・請確認日期':''}${map.allPos&&!map.flip?'・請確認正負':''}`:'需要設定';
+      if(!ok()||map.ambiguous||map.allPos)$('#bkmapw').open=true;
+      $('#bkmap').innerHTML=`${ok()?'':'<div class="proto" style="text-align:left">看不出哪一欄是日期或金額，請在下面指定。</div>'}
+        ${map.allPos&&!map.flip?'<div class="proto" style="text-align:left">這個檔案的金額都是正數，看不出哪些是支出。信用卡帳單通常是這樣：如果大部分是消費，把「支出在檔案裡是」改成<b>正數</b>。</div>':''}
+        <div class="small muted">自動判斷錯了才需要改。改了下面的清單會馬上更新。</div>
+        <div class="fgroup">
+          <div class="f"><label>日期</label><select data-m="dc" data-title="哪一欄是日期">${colOpts(map.dc,'（選一欄）')}</select></div>
+          <div class="f"><label>說明</label><select data-m="dsc" data-title="哪一欄是說明">${colOpts(map.dsc,'（沒有）')}</select></div>
+          <div class="f"><label>補充說明</label><select data-m="dsc2" data-title="哪一欄是補充說明">${colOpts(map.dsc2,'（沒有）')}</select></div>
+          <div class="f"><label>金額在</label><div class="seg" id="bktwo"><button type="button" data-v="0" aria-pressed="${!two}">同一欄</button><button type="button" data-v="1" aria-pressed="${two}">支出、收入分開</button></div></div>
+          ${two?`<div class="f"><label>支出（提款）</label><select data-m="deb" data-title="哪一欄是支出">${colOpts(map.deb,'（選一欄）')}</select></div>
+          <div class="f"><label>收入（存入）</label><select data-m="cre" data-title="哪一欄是收入">${colOpts(map.cre,'（選一欄）')}</select></div>`
+          :`<div class="f"><label>金額</label><select data-m="amt" data-title="哪一欄是金額">${colOpts(map.amt,'（選一欄）')}</select></div>
+          <div class="f"><label>收支標記</label><select data-m="sign" data-title="哪一欄寫著支出／收入（DR/CR、借/貸）">${colOpts(map.sign,'（沒有，看正負號）')}</select></div>
+          ${map.sign===undefined?`<div class="f"><label class="grow" style="width:auto">支出在檔案裡是</label><div class="seg" id="bkflip"><button type="button" data-v="0" aria-pressed="${!map.flip}">負數</button><button type="button" data-v="1" aria-pressed="${map.flip}">正數</button></div></div>`:''}`}
+          ${tb.kind!=='OFX'?`<div class="f"><label class="grow" style="width:auto">日期格式${map.ambiguous?'<span class="tiny" style="display:block;color:var(--warn)">看不出來，請確認</span>':''}</label><div class="seg" id="bkord"><button type="button" data-v="dmy" aria-pressed="${map.order==='dmy'}">日/月/年</button><button type="button" data-v="mdy" aria-pressed="${map.order==='mdy'}">月/日/年</button></div></div>`:''}
+          <div class="f"><label class="grow" style="width:auto">小數點</label><div class="seg" id="bkdec"><button type="button" data-v="." aria-pressed="${map.dec==='.'}">1,234.50</button><button type="button" data-v="," aria-pressed="${map.dec===','}">1.234,50</button></div></div>
+          ${tb.kind==='CSV'?`<div class="f"><label>文字編碼</label><select id="bkenc" data-title="文字編碼（中文變亂碼時改這裡）"><option value="">自動</option>${ENCODINGS.map(([k,l])=>`<option value="${k}"${enc===k?' selected':''}>${l}</option>`).join('')}</select></div>`:''}
+        </div>
+        ${tb.kind==='CSV'?'<div class="tiny muted">中文或日文變成亂碼時，換「文字編碼」試試看。</div>':''}`;
+      const redo=()=>{build();drawMap();draw()};
+      root.querySelectorAll('#bkmap select[data-m]').forEach(s=>s.onchange=()=>{map[s.dataset.m]=s.value===''?undefined:+s.value;redo()});
+      root.querySelectorAll('#bktwo [data-v]').forEach(b=>b.onclick=()=>{if(b.dataset.v==='1'){map.amt=undefined;map.sign=undefined}else{map.deb=map.cre=undefined;if(map.amt===undefined)map.amt=[...Array(map.n).keys()].find(c=>c!==map.dc&&c!==map.dsc&&tb.rows.slice(0,40).every(r=>!r[c]||bankNum(r[c],map.dec)!==null))}redo()});
+      root.querySelectorAll('#bkflip [data-v]').forEach(b=>b.onclick=()=>{map.flip=b.dataset.v==='1';redo()});
+      root.querySelectorAll('#bkord [data-v]').forEach(b=>b.onclick=()=>{map.order=b.dataset.v;map.ambiguous=false;redo()});
+      root.querySelectorAll('#bkdec [data-v]').forEach(b=>b.onclick=()=>{map.dec=b.dataset.v;redo()});
+      const es=$('#bkenc');if(es)es.onchange=()=>{enc=es.value;text=decodeBank(buf,enc||undefined);tb=bankTable(text);const old=map;map=bankAuto(tb);map.order=old.order;redo()};
+    };
     const draw=()=>{
       const n={all:items.length,on:items.filter(x=>x.on).length,check:items.filter(x=>x.unsure||x.flag).length,off:items.filter(x=>!x.on).length};
       $('#bkf').innerHTML=[['all','全部'],['on','要匯入'],['check','需要確認'],['off','略過']].map(([k,l])=>`<button type="button" data-v="${k}" aria-pressed="${view===k}">${l} ${n[k]}</button>`).join('');
       const vis=items.map((x,i)=>[x,i]).filter(([x])=>view==='all'||(view==='on'?x.on:view==='off'?!x.on:(x.unsure||x.flag)));
       $('#bklist').innerHTML=vis.slice(0,400).map(([x,i])=>`<div class="bkrow${x.on?'':' off'}"><button type="button" class="chk${x.on?' on':''}" data-t="${i}" aria-label="${x.on?'不要匯入':'要匯入'}">${x.on?ICON.check:''}</button>
-        <span class="grow"><span class="ell" style="display:block;font-weight:600">${esc(x.desc)}</span><span class="tiny muted">${slash(x.date)}${x.flag?`・<span style="color:var(--warn)">${x.flag}</span>`:x.how?`・${x.how}`:''}</span></span>
-        <span class="bkr"><span class="num${x.amount>0?' pos':''}" style="font-weight:700">${money(x.amount,true)}</span><button type="button" class="btn sm${x.unsure?' warnb':''}" data-c="${i}">${x.sub&&x.sub!=='__move'?catIcon(catOf(x.sub)?.id,true,x.sub):''}${esc(subLabel(x))}</button></span></div>`).join('')+(vis.length>400?`<div class="empty">還有 ${vis.length-400} 筆，先處理上面的，或用上方分類篩選</div>`:'')||'<div class="empty">沒有資料</div>';
+        <span class="grow"><span class="ell" style="display:block;font-weight:600">${esc(x.desc||'（沒有說明）')}</span><span class="tiny muted">${slash(x.date)}${x.flag?`・<span style="color:var(--warn)">${x.flag}</span>`:x.how?`・${x.how}`:''}</span></span>
+        <span class="bkr"><span class="num${x.amount>0?' pos':''}" style="font-weight:700">${money(x.amount,true)}</span><button type="button" class="btn sm${x.unsure?' warnb':''}" data-c="${i}">${x.sub&&x.sub!=='__move'?catIcon(catOf(x.sub)?.id,true,x.sub):''}${esc(subLabel(x))}</button></span></div>`).join('')+(vis.length>400?`<div class="empty">還有 ${vis.length-400} 筆，先處理上面的，或用上方分類篩選</div>`:'')||`<div class="empty">${ok()?'沒有資料':'先在「檔案格式」指定日期和金額是哪一欄'}</div>`;
       $('#bkok').textContent=`匯入 ${n.on} 筆`;
       root.querySelectorAll('#bkf [data-v]').forEach(b=>b.onclick=()=>{view=b.dataset.v;draw()});
       root.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{const x=items[+b.dataset.t];x.on=!x.on;draw()});
@@ -1749,21 +2031,25 @@ async function bankImport(file,jarHint){
         sel.onchange=()=>{const k=bankKey(x.desc);items.forEach(y=>{if(y===x||(bankKey(y.desc)===k&&(y.unsure||y.how==='自動判斷')&&(y.amount>0)===(x.amount>0))){y.sub=sel.value;y.unsure=false;y.how=y===x?'':'同一家，跟著改'}});x.on=true;draw()};
         setTimeout(()=>openPicker(sel),0)});
     };
-    $('#bkjar').onchange=()=>{jar=$('#bkjar').value};
+    $('#bkjar').onchange=()=>{jar=$('#bkjar').value;paintLast()};
     $('#bkok').onclick=()=>{
       const pick=items.filter(x=>x.on);if(!pick.length){toast('沒有勾選要匯入的資料');return}
       if(!jar&&pick.some(x=>x.sub==='__move')){toast('「存錢罐轉帳」要先選這是哪個存錢罐');return}
-      const t=Date.now(),rules={...(S.bankRules||{})};let ne=0,nm=0;
+      if(pick.some(x=>!x.sub)){toast('有幾筆還沒選類別');view='check';draw();return}
+      const t=Date.now(),imp=uid('i'),rules={...(S.bankRules||{})};let ne=0,nm=0;
       pick.forEach((x,k)=>{
-        if(x.sub==='__move'){const m={id:uid('m'),jar,kind:x.amount>0?'in':'out',amount:Math.abs(x.amount),date:x.date,note:x.desc,bankRef:x.ref,at:t+k};S.moves.push(m);B.putMove(clean(m)).catch(fail);nm++}
-        else{const e={id:uid('e'),name:'',asset:x.asset||'',sub:x.sub,date:x.date,amount:Math.abs(x.amount),src:jar||NONE,note:'',ps:'',pe:'',status:'paid',due:'',extra:{},cycle:billCycle(x.asset||'',x.sub)||'once',orig:x.desc,bankRef:x.ref,at:t+k};
+        if(x.sub==='__move'){const m={id:uid('m'),jar,kind:x.amount>0?'in':'out',amount:Math.abs(x.amount),date:x.date,note:x.desc,bankRef:x.ref,imp,at:t+k};S.moves.push(m);B.putMove(clean(m)).catch(fail);nm++}
+        else{const e={id:uid('e'),name:'',asset:x.asset||'',sub:x.sub,date:x.date,amount:Math.abs(x.amount),src:jar||NONE,note:'',ps:'',pe:'',status:'paid',due:'',extra:{},cycle:billCycle(x.asset||'',x.sub)||'once',orig:x.desc,bankRef:x.ref,imp,at:t+k};
           S.expenses.push(e);B.putExpense(clean(e)).catch(fail);ne++}
         rules[bankKey(x.desc)]={sub:x.sub,...(x.asset?{asset:x.asset}:{})};
       });
       const keys=Object.keys(rules);if(keys.length>800)keys.slice(0,keys.length-800).forEach(k=>delete rules[k]);
-      S.bankRules=rules;saveCfg();closeSheet();rerender();toast(`已匯入 ${ne} 筆收支${nm?`、${nm} 筆存錢罐轉帳`:''}`);
+      const ds=items.map(x=>x.date).sort();
+      S.bankImports=[...(S.bankImports||[]),{id:imp,at:t,jar,from:ds[0],to:ds.at(-1),n:ne+nm,file:file.name.slice(0,60)}].slice(-60);
+      S.bankRules=rules;saveCfg();closeSheet();rerender();
+      undoToast(`已匯入 ${ne} 筆收支${nm?`、${nm} 筆存錢罐轉帳`:''}。這份明細到 ${slash(ds.at(-1))}`,()=>undoImport(imp));
     };
-    draw();
+    paintLast();drawMap();draw();
   },{label:'匯入',id:'bkok'});
 }
 
@@ -1922,10 +2208,28 @@ async function pushOn(btn){
   try{
     // the permission prompt has to come straight from the tap
     const perm=await Notification.requestPermission();
-    if(perm!=='granted'){toast('沒有允許通知');renderSetup();return}
+    if(perm!=='granted'){toast('沒有允許通知');if(tab==='setup')renderSetup();return false}
     await B.enablePush(USER.uid,{hour:PUSH?.hour??9,tz:Intl.DateTimeFormat().resolvedOptions().timeZone,types:PUSH?.types||{bills:true,jars:true}});
-    PUSH=await B.getPush(USER.uid);toast('已開啟通知');renderSetup();
-  }catch(e){console.error(e);toast('開啟失敗：'+(e.code||e.message));if(btn)btn.disabled=false}
+    PUSH=await B.getPush(USER.uid);toast('已開啟通知');if(tab==='setup')renderSetup();return true;
+  }catch(e){console.error(e);toast('開啟失敗：'+(e.code||e.message));if(btn)btn.disabled=false;return false}
+}
+// once the app is on the home screen, ask (once per device) whether to turn notifications on
+async function maybeAskPush(){
+  try{
+    if(!USER||!isInstalled()||typeof Notification==='undefined'||Notification.permission!=='default'||LS.get('askpush'))return;
+    if(document.querySelector('#sheetroot .scrim'))return; // something else is open; ask next time
+    if(!(await B.pushSupported()))return;
+    LS.set('askpush',TODAY);
+    openSheet('要開啟通知嗎？',`<div class="stack" style="align-items:center;text-align:center;gap:12px">
+      <span class="dot big">${ICON.bell}</span>
+      <div class="small muted">比記本已經在主畫面了，可以收通知。開啟後會在這些時候提醒你：</div>
+      <div class="small" style="text-align:left">・固定帳單快到期、待繳快截止<br>・存錢罐餘額不夠、預算快用完<br>・太久沒記帳、該備份了</div>
+      <button class="btn primary" id="apon" style="width:100%">開啟通知</button><button class="btn ghost" id="apno" style="width:100%">先不要</button>
+      <div class="tiny muted">只會問這一次。之後想開或想改提醒什麼，到「設定 → 偏好 → 推播通知」。</div></div>`,root=>{
+      root.querySelector('#apon').onclick=async ev=>{if(await pushOn(ev.target))closeSheet()};
+      root.querySelector('#apno').onclick=()=>closeSheet();
+    });
+  }catch(e){console.error(e)}
 }
 async function pushTest(){
   try{const reg=await navigator.serviceWorker.ready;await reg.showNotification('Biledger 測試通知',{body:'通知可以正常顯示。每天的提醒會在你設定的時間送出。',icon:'icons/icon-192.png',tag:'test'});toast('已送出測試通知')}
@@ -1960,21 +2264,21 @@ function showLogin(err){
   gate.querySelector('#lforgot').onclick=async()=>{if(!em.value.trim()){showLogin('請先輸入 Email，再按「忘記密碼」');return}
     try{await B.resetPassword(em.value);showLogin({ok:`已寄出重設密碼的信到 ${em.value.trim()}，請到信箱收信（也看一下垃圾信件匣）。`})}catch(e){showLogin(e.message)}};
 }
+const WST={kind:'personal',region:guessRegion()};
 function showWelcome(){
   const unverified=USER?.email&&!USER.emailVerified;
   showGate(`${GLOGO}<h1>歡迎</h1>
     ${INVITES.length?`<div class="small muted">有人分享帳本給你：</div>${INVITES.map(l=>{const r=l.invites?.[B.emailKey(USER.email)];return `<button class="btn primary" data-accept="${l.id}" data-role="${r}">加入「${esc(l.name)}」（${ROLE_LABEL[r]}）</button>`}).join('')}<div class="tiny faint">或是建立你自己的帳本：</div>`
       :`<div class="small muted">先建立第一本帳本。可以匯入之前匯出的 Excel，或從空白開始。${unverified?'如果有人用 Email 分享帳本給你，要先驗證 Email 才看得到。':''}</div>`}
     <input class="search" id="gname" type="text" value="我的帳本" aria-label="帳本名稱">
-    <div class="seg" id="gtpl" style="align-self:center">${[['general','一般記帳'],['company','澳洲公司']].map(([k,l],i)=>`<button type="button" data-tpl="${k}" aria-pressed="${i===0}">${l}</button>`).join('')}</div>
+    <div class="stack tplbox" id="gtpl">${tplPickerHTML(WST)}</div>
     <label class="btn primary"><input type="file" id="gimp" accept=".xlsx" hidden>匯入 Excel</label><div id="gwrap"></div>
     <button class="btn ghost" id="gblank">從空白開始</button>
     ${unverified?`<div class="proto" style="text-align:left">驗證信已經寄到 ${esc(USER.email)}（也看一下垃圾信件匣）。點信裡的連結後，按下面的「我已經驗證了」。<div class="inline" style="margin-top:8px"><button class="btn sm" id="gvdone">我已經驗證了</button><button class="btn sm ghost" id="gverify">再寄一次</button></div></div>`:''}<button class="btn sm ghost" id="gout">登出</button>`);
-  let tpl='general';const $=q=>gate.querySelector(q);
-  gate.querySelectorAll('[data-tpl]').forEach(b=>b.onclick=()=>{tpl=b.dataset.tpl;gate.querySelectorAll('[data-tpl]').forEach(x=>x.setAttribute('aria-pressed',x===b))});
+  const $=q=>gate.querySelector(q);bindTplPicker($('#gtpl'),WST);
   const name=()=>$('#gname').value.trim()||'我的帳本';
   $('#gimp').onchange=ev=>{const f=ev.target.files[0];if(f)importFlow(f,$('#gwrap'),name())};
-  $('#gblank').onclick=async ev=>{ev.target.disabled=true;try{const id=await B.createLedger(name(),clean(tpl==='company'?companyConfig():defaultConfig()));openLedger(id,'owner')}catch(e){ev.target.disabled=false;toast('沒有成功：'+(e.code||e.message))}};
+  $('#gblank').onclick=async ev=>{ev.target.disabled=true;try{const id=await B.createLedger(name(),clean(templateConfig(WST.kind,WST.region)));openLedger(id,'owner')}catch(e){ev.target.disabled=false;toast('沒有成功：'+(e.code||e.message))}};
   gate.querySelectorAll('[data-accept]').forEach(b=>b.onclick=async()=>{b.disabled=true;try{await B.acceptInvite(b.dataset.accept,b.dataset.role);openLedger(b.dataset.accept,b.dataset.role)}catch(e){b.disabled=false;toast('沒有成功：'+(e.code||e.message))}});
   if($('#gverify'))$('#gverify').onclick=async()=>{try{await B.sendVerify();toast(`已寄驗證信到 ${USER.email}`)}catch(e){toast(e.message)}};
   if($('#gvdone'))$('#gvdone').onclick=async()=>{const u=await B.refreshUser();if(u.emailVerified)location.reload();else toast('還沒有驗證，請點信裡的連結')};
@@ -1982,13 +2286,16 @@ function showWelcome(){
 }
 // a ledger with no settings yet (just created by someone else, or cleared)
 function showEmptyLedger(){
+  if(/公司|生意|商行|農場|工作室|pty|ltd|inc\b|llc|company|farm|business/i.test(LEDGER?.name||''))WST.kind='company';
   if(!canEdit()){showGate(`${GLOGO}<h1>${esc(LEDGER?.name||'帳本')}</h1><div class="small muted">這本帳本目前是空的。</div>${LEDGERS.length>1?'<button class="btn ghost" id="gsw">切換帳本</button>':''}<button class="btn sm ghost" id="gout">登出</button>`);}
   else showGate(`${GLOGO}<h1>${esc(LEDGER?.name||'帳本')}</h1><div class="small muted">這本帳本是空的。可以匯入之前匯出的 Excel，或從空白開始。</div>
     <label class="btn primary"><input type="file" id="gimp" accept=".xlsx" hidden>匯入 Excel</label><div id="gwrap"></div>
+    <div class="stack tplbox" id="gtpl"><div class="small muted" style="text-align:left">或從空白開始，先選要用哪一種類別：</div>${tplPickerHTML(WST)}</div>
     <button class="btn ghost" id="gblank">從空白開始</button>${LEDGERS.length>1?'<button class="btn ghost" id="gsw">切換帳本</button>':''}<button class="btn sm ghost" id="gout">登出</button>`);
   const $=q=>gate.querySelector(q);
   if($('#gimp'))$('#gimp').onchange=ev=>{const f=ev.target.files[0];if(f)importFlow(f,$('#gwrap'))};
-  if($('#gblank'))$('#gblank').onclick=()=>B.saveConfig(clean(defaultConfig())).catch(e=>toast(e.message));
+  if($('#gtpl'))bindTplPicker($('#gtpl'),WST);
+  if($('#gblank'))$('#gblank').onclick=()=>B.saveConfig(clean(templateConfig(WST.kind,WST.region))).catch(e=>toast(e.message));
   if($('#gsw'))$('#gsw').onclick=()=>{const o=LEDGERS.find(l=>l.id!==LID);if(o)openLedger(o.id)};
   $('#gout').onclick=()=>B.logout();
 }
@@ -2005,7 +2312,7 @@ function tryMigrate(){
 // re-draw after cloud updates, but never while a field on the page is being edited
 function scheduleRender(){clearTimeout(renderT);renderT=setTimeout(()=>{if(!booted)return;const a=document.activeElement;
   if(a&&main.contains(a)&&/^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName)&&a.id!=='q'){a.addEventListener('blur',scheduleRender,{once:true});return}rerender();syncBudgetCache()},60)}
-function startApp(){gate.hidden=true;shell.hidden=false;if(!booted){booted=true;go(location.hash.slice(1)||'home');if(!PREFS.onboarded&&USER)setTimeout(onboarding,400)}else rerender()}
+function startApp(){gate.hidden=true;shell.hidden=false;if(!booted){booted=true;go(location.hash.slice(1)||'home');if(!PREFS.onboarded&&USER)setTimeout(onboarding,400);else setTimeout(maybeAskPush,900)}else rerender()}
 // keep this year's budget total in the settings so the reminder job can tell when 90% / 100% is reached
 function syncBudgetCache(){
   if(!canEdit()||!got.cfg||!got.exp||!got.mov||!S.bills.length)return;

@@ -258,10 +258,11 @@ export const delReceipt = id => deleteDoc(doc(col('receipts'), id));
 export async function getReceipt(id) { const s = await getDoc(doc(col('receipts'), id)); return s.exists() ? s.data() : null; }
 
 // Delete every record and the settings of the signed-in person.
-export async function clearAll() {
+// keepSettings: delete only the records (categories, jars, bills, icons and settings stay)
+export async function clearAll(keepSettings) {
   const refs = [];
-  for (const name of ['expenses', 'moves', 'receipts', 'icons', 'comments']) (await getDocs(col(name))).forEach(d => refs.push(d.ref));
-  refs.push(cfgRef());
+  for (const name of keepSettings ? ['expenses', 'moves', 'receipts', 'comments'] : ['expenses', 'moves', 'receipts', 'icons', 'comments']) (await getDocs(col(name))).forEach(d => refs.push(d.ref));
+  if (!keepSettings) refs.push(cfgRef());
   for (let i = 0; i < refs.length; i += 400) { const b = writeBatch(db); refs.slice(i, i + 400).forEach(r => b.delete(r)); await b.commit(); }
 }
 

@@ -531,3 +531,6 @@ details.adv[open] summary::after{transform:rotate(90deg)}
 /* short field labels (付款日、每天幾點提醒…) stay on one line; the value beside them shrinks instead */
 .f>label:not(.grow){flex:none;white-space:nowrap}
 .f>.fsel{min-width:0;flex:1 1 auto;justify-content:flex-end}
+/* ledger template picker (also on the sign-in card) */
+.tplbox{text-align:left;gap:8px;width:100%}
+.tplbox .label{margin:0}
