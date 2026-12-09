@@ -579,3 +579,8 @@ details.adv[open] summary::after{transform:rotate(90deg)}
   .agrid{grid-template-columns:repeat(auto-fill,minmax(170px,1fr))}
 }
 @media (min-width:1280px){main[data-page="setup"] > .stack > .gh{break-after:avoid;break-inside:avoid}}
+/* synced = green */
+.syncdot{background:#34c759}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]) .syncdot:not(.off){background:#30d158}}
+:root[data-theme="dark"] .syncdot:not(.off){background:#30d158}
+.syncdot.off{background:var(--warn)}
