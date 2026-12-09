@@ -300,7 +300,16 @@ const badge=(key,color,small)=>`<span class="cic${small?' s':''}" style="--k:var
 const catIcon=(id,small,sub)=>badge(catKey(id,sub),catColor(id),small);
 const assetIcon=(kind,small)=>`<span class="cic${small?' s':''}" style="--k:var(--muted)">${iconHTML(kind)}</span>`;
 // icon name from js/icons.js, or 'u:<id>' for an icon the person uploaded
-function iconHTML(k){if(k?.startsWith('u:')){const ic=(S.icons||[]).find(i=>i.id===k.slice(2));if(ic)return `<img src="${ic.data}" alt="" style="width:70%;height:70%;object-fit:contain">`;return isvg('other')}return isvg(hasIcon(k)?k:'other')}
+// uploaded icons: this ledger's (S.icons, seen by everyone in it) plus the ones this person uploaded anywhere (MYICONS)
+let MYICONS=[];
+const allIcons=()=>{const have=new Set((S.icons||[]).map(i=>i.id));return [...(S.icons||[]),...MYICONS.filter(i=>!have.has(i.id))]};
+// icons uploaded before they were kept per person: remember them for this person too
+function syncMyIcons(){if(!USER||!canEdit())return;const mine=new Set(MYICONS.map(i=>i.id));
+  (S.icons||[]).filter(i=>!mine.has(i.id)).forEach(i=>{const {id,...data}=i;MYICONS.push(i);B.putMyIcon(USER.uid,id,data).catch(()=>{})})}
+// using one of my icons in this ledger: copy it in so the others in the ledger see it too
+function useIcon(k){if(!k?.startsWith('u:')||!canEdit())return;const id=k.slice(2);if((S.icons||[]).some(i=>i.id===id))return;
+  const ic=MYICONS.find(i=>i.id===id);if(!ic)return;const {id:_,...data}=ic;S.icons=[...(S.icons||[]),ic];B.putIcon(id,data).catch(fail)}
+function iconHTML(k){if(k?.startsWith('u:')){const ic=allIcons().find(i=>i.id===k.slice(2));if(ic)return `<img src="${ic.data}" alt="" style="width:70%;height:70%;object-fit:contain">`;return isvg('other')}return isvg(hasIcon(k)?k:'other')}
 const assetShort=id=>{const a=assetOf(id);return a.nick&&PLACE.includes(a.kind)?a.nick:a.name};
 const jarOf=id=>S.jars.find(j=>j.id===id);
 // jar kinds: cash (default), credit card (balance below 0 = owed), investment (counts as available only if j.avail)
@@ -1249,7 +1258,7 @@ function renderSetup(){
         <div class="srow"><label class="btn sm"><input type="file" id="fontup" accept=".ttf,.otf,.woff,.woff2" hidden>${CUSTOM_FONT?'換一個字型檔':'上傳字型檔'}</label>${CUSTOM_FONT?'<button class="btn sm ghost" data-act="fontdel">從這台裝置移除</button>':''}<span id="fontmsg" class="tiny muted"></span></div></div>
       <div class="hint">字型檔只存在這台裝置，不會上傳到雲端，所以 iPhone、iPad、Mac 要各自上傳一次。建議把 App 加到主畫面，Safari 才不會在你很久沒打開時清掉它。</div>
       <div class="card"><div class="srow"><b class="grow">我的圖示</b><label class="btn sm"><input type="file" id="icup2" accept="image/svg+xml,image/png,image/jpeg,image/webp" multiple hidden>＋ 上傳</label></div>
-        ${(S.icons||[]).map(ic=>`<div class="srow"><span class="dot" style="width:34px;height:34px">${iconHTML('u:'+ic.id)}</span><span class="grow">${esc(ic.name)}</span>${delBtn('delicon',ic.id,'刪除圖示')}</div>`).join('')||'<div class="srow small muted">還沒有自己的圖示。上傳後，在「資產」點圖示就可以選。</div>'}</div>`;
+        ${allIcons().map(ic=>`<div class="srow"><span class="dot" style="width:34px;height:34px">${iconHTML('u:'+ic.id)}</span><span class="grow">${esc(ic.name)}</span>${delBtn('delicon',ic.id,'刪除圖示')}</div>`).join('')||'<div class="srow small muted">還沒有自己的圖示。上傳後，在「資產」點圖示就可以選。</div>'}</div>`;
   } else {
     const flags=S.expenses.filter(e=>e.flag), u=USER||{}, linked=(u.providerData||[]).map(p=>p.providerId);
     body=`<div class="card"><div class="srow"><span class="grow"><b>${esc(u.displayName||u.email||'已登入')}</b><span class="tiny muted" style="display:block">${esc(u.email||'')}</span></span><button class="btn sm ghost" data-act="logout">登出</button></div>
@@ -1367,7 +1376,7 @@ document.addEventListener('click',ev=>{
     stab:()=>{setupTab=b.dataset.v;renderSetup()},
     tplcats:()=>applyTemplateSheet(),
     imports:()=>importsSheet(),
-    fontdel:async()=>{await IDB.del('font').catch(()=>{});CUSTOM_FONT=null;if(PREFPREFS.font==='custom'){PREFS.font='system';B.setPrefs(USER.uid,{font:'system'})}applyFont(PREFS.font);renderSetup()},
+    fontdel:async()=>{await IDB.del('font').catch(()=>{});CUSTOM_FONT=null;if(PREFS.font==='custom'){PREFS.font='system';B.setPrefs(USER.uid,{font:'system'})}applyFont(PREFS.font);renderSetup()},
     logout:()=>B.logout(),
     linkp:()=>B.linkProvider(id).then(()=>{toast('已連結');renderSetup()}).catch(e=>toast(e.message)),
     exportx:()=>doExport(),
@@ -1384,8 +1393,9 @@ document.addEventListener('click',ev=>{
     editbill:()=>billForm(S.bills.find(b=>b.id===id)), newbill:()=>billForm(null),
     billon:()=>{const x=S.bills.find(x=>x.id===id);x.on=!x.on;saveCfg();renderSetup()},
     sortjars:()=>reorderSheet('調整存錢罐順序',S.jars.map(j=>({id:j.id,label:j.name})),ids=>{S.jars=ids.map(i=>S.jars.find(j=>j.id===i))}),
-    delicon:()=>{const ic=(S.icons||[]).find(i=>i.id===id);if(!ic)return;S.icons=S.icons.filter(i=>i!==ic);B.delIcon(id).catch(fail);renderSetup();
-      undoToast(`已刪除圖示「${ic.name}」`,()=>{const {id:_,...data}=ic;S.icons=[...S.icons,ic];B.putIcon(ic.id,data).catch(fail);renderSetup()})},
+    delicon:()=>{const ic=allIcons().find(i=>i.id===id);if(!ic)return;const inL=(S.icons||[]).includes(ic)||(S.icons||[]).some(i=>i.id===id),inM=MYICONS.some(i=>i.id===id);const {id:_,...data}=ic;
+      if(inL&&canEdit()){S.icons=S.icons.filter(i=>i.id!==id);B.delIcon(id).catch(fail)}if(inM){MYICONS=MYICONS.filter(i=>i.id!==id);B.delMyIcon(USER.uid,id).catch(()=>{})}renderSetup();
+      undoToast(`已刪除圖示「${ic.name}」`,()=>{if(inL&&canEdit()){S.icons=[...S.icons,ic];B.putIcon(id,data).catch(fail)}if(inM){MYICONS.push(ic);B.putMyIcon(USER.uid,id,data).catch(()=>{})}renderSetup()})},
     clearall:()=>clearAllForm(),
     font:()=>{PREFS.font=id;applyFont(id);B.setPrefs(USER.uid,{font:id});renderSetup()},
     ledgers:()=>ledgerSheet(),
@@ -1602,8 +1612,8 @@ const r2x=n=>Math.round((+n||0)*100)/100;
 const xctx=()=>({assetShort,moveLabel,fyStart:fyStart(),ledgerName:LEDGER?.name||'',currencyCode:S.currency,budget:budgetExport(),S,CYC,NONE,NONE_LABEL,assetOf,subName,catOf,jarOf,title,timing,defaultConfig,uid,isIn,sv,cur:cur(),buyName:buyName()});
 // opts: {color: category colour key, def: icon used when nothing is picked}
 function iconPicker(current,onPick,opts={}){
-  const btn=k=>`<button type="button" class="ib" data-icon="${k}" aria-selected="${current===k}" aria-label="${esc(k.startsWith('u:')?(S.icons.find(i=>'u:'+i.id===k)?.name||''):k)}">${iconHTML(k)}</button>`;
-  const mine=S.icons||[];
+  const btn=k=>`<button type="button" class="ib" data-icon="${k}" aria-selected="${current===k}" aria-label="${esc(k.startsWith('u:')?(allIcons().find(i=>'u:'+i.id===k)?.name||''):k)}">${iconHTML(k)}</button>`;
+  const mine=allIcons();
   openSheet('選擇圖示',`<div class="ipk" style="${opts.color?`--k:var(--k-${opts.color})`:''}">
     ${opts.def?`<button type="button" class="btn ghost ipdef" data-icon="" aria-pressed="${!current}"><span class="ib s">${iconHTML(opts.def)}</span>使用預設圖示</button>`:''}
     ${opts.text?`<div class="ph">文字</div><div class="row" style="gap:8px"><span id="iptp"></span><input id="iptx" type="text" maxlength="4" placeholder="例如 CBA、國泰" value="${esc(current?.startsWith('t:')?current.slice(2):'')}" style="flex:1;min-width:0"><button type="button" class="btn sm primary" id="iptok">使用</button></div>`:''}
@@ -1611,13 +1621,13 @@ function iconPicker(current,onPick,opts={}){
     ${mine.length?`<div class="ph">我的圖示</div><div class="igrid">${mine.map(ic=>btn('u:'+ic.id)).join('')}</div>`:''}
     ${GROUPS.map(([n,ks])=>`<div class="ph">${esc(n)}</div><div class="igrid">${ks.map(btn).join('')}</div>`).join('')}
     <label class="btn ghost" style="margin-top:16px;width:100%"><input type="file" id="icup" accept="image/svg+xml,image/png,image/jpeg,image/webp" multiple hidden>＋ 上傳自己的圖示</label>
-    <div class="hint" style="margin-top:6px">可以選 SVG、PNG 或 JPG，一次選好幾個也可以。上傳後所有裝置都看得到；在「設定 → 偏好」可以刪除。</div></div>`,root=>{
+    <div class="hint" style="margin-top:6px">可以選 SVG、PNG 或 JPG，一次選好幾個也可以。上傳一次，所有帳本和裝置都能用；在「設定 → 偏好」可以刪除。</div></div>`,root=>{
     root.querySelector('#icup').onchange=async ev=>{if(await uploadIcons(ev.target.files))iconPicker(current,onPick,opts)};
     // from the photo library: upload and pick it straight away
     root.querySelector('#icup0').onchange=async ev=>{const before=new Set((S.icons||[]).map(i=>i.id));if(await uploadIcons(ev.target.files)){const nw=(S.icons||[]).find(i=>!before.has(i.id));if(nw){onPick('u:'+nw.id);closePicker()}}};
     const tx=root.querySelector('#iptx');if(tx){const pv=()=>{root.querySelector('#iptp').innerHTML=tx.value.trim()?jarIcon({icon:'t:'+tx.value.trim(),color:opts.color}):''};pv();tx.oninput=pv;
       root.querySelector('#iptok').onclick=()=>{const v=tx.value.trim();if(!v){toast('請輸入文字');return}onPick('t:'+v);closePicker()}}
-    root.querySelectorAll('[data-icon]').forEach(b=>b.onclick=()=>{onPick(b.dataset.icon||null);closePicker()});
+    root.querySelectorAll('[data-icon]').forEach(b=>b.onclick=()=>{useIcon(b.dataset.icon);onPick(b.dataset.icon||null);closePicker()});
     root.querySelector('[aria-selected="true"]')?.scrollIntoView({block:'center'});
   },null,'pick');
 }
@@ -1631,7 +1641,7 @@ async function readIcon(f){
 async function uploadIcons(files){
   let n=0;
   for(const f of files){try{const data=await readIcon(f);const id=uid('i');const ic={name:f.name.replace(/\.\w+$/,''),data};
-    S.icons=[...(S.icons||[]),{id,...ic}];await B.putIcon(id,ic);n++}catch(e){toast(e.message)}}
+    S.icons=[...(S.icons||[]),{id,...ic}];MYICONS.push({id,...ic});await B.putIcon(id,ic);B.putMyIcon(USER.uid,id,ic).catch(()=>{});n++}catch(e){toast(e.message)}}
   if(n)toast(`已加入 ${n} 個圖示`);return n;
 }
 function deleteAsset(a){
@@ -2443,7 +2453,7 @@ function openLedger(id,roleHint){
     // deleted records stay in the cloud for 30 days (最近刪除) with a `deleted` time
     onExpenses:list=>{S.expenses=list.filter(e=>!e.deleted);S.trash=list.filter(e=>e.deleted);got.exp=true;tryMigrate();purgeTrash();scheduleRender()},
     onMoves:list=>{S.moves=list.filter(m=>!m.deleted);S.movesTrash=list.filter(m=>m.deleted);got.mov=true;tryMigrate();purgeTrash();scheduleRender()},
-    onIcons:list=>{S.icons=list;scheduleRender()},
+    onIcons:list=>{S.icons=list;syncMyIcons();scheduleRender()},
     onComments:list=>{S.comments=list;refreshThreads();scheduleRender()},
     onSync:(ok)=>{SYNCED=ok;if(tab==='home'&&booted){const el=document.querySelector('.top .sub');if(el)el.innerHTML=syncLabel()}},
   });
@@ -2457,6 +2467,7 @@ B.onUser(async(user,err)=>{
   if(!user){showLogin();return}
   showGate('<div class="spin"></div><div class="small muted">讀取資料中…</div>');
   PREFS=await B.getPrefs(user.uid);if(PREFS.font)applyFont(PREFS.font);
+  B.myIcons(user.uid).then(l=>{MYICONS=l;syncMyIcons();scheduleRender()}).catch(()=>{});
   B.getPush(user.uid).then(p=>{if(USER===user&&PUSH===null){PUSH=p;scheduleRender()}}).catch(()=>{});
   let first=true;
   unsubL=B.watchLedgers(user,async(res,e)=>{

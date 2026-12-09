@@ -251,6 +251,10 @@ export const putMove = m => setDoc(doc(col('moves'), m.id), m);
 export const delMove = id => deleteDoc(doc(col('moves'), id));
 export const putIcon = (id, ic) => setDoc(doc(col('icons'), id), ic);
 export const delIcon = id => deleteDoc(doc(col('icons'), id));
+// icons a person uploaded, kept with the person so every ledger can use them (users/{uid}/icons)
+export async function myIcons(uid) { const s = await getDocs(collection(db, 'users', uid, 'icons')).catch(() => null); return s ? s.docs.map(d => ({ id: d.id, ...d.data() })) : []; }
+export const putMyIcon = (uid, id, ic) => setDoc(doc(db, 'users', uid, 'icons', id), ic);
+export const delMyIcon = (uid, id) => deleteDoc(doc(db, 'users', uid, 'icons', id));
 export const addComment = (exp, text) => addDoc(col('comments'), { exp, text, uid: me().uid, ...myName(), at: Date.now() });
 export const delComment = id => deleteDoc(doc(col('comments'), id));
 export const putReceipt = (id, r) => setDoc(doc(col('receipts'), id), r);

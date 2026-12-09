@@ -544,3 +544,5 @@ details.adv[open] summary::after{transform:rotate(90deg)}
 .jsum>div{display:flex;flex-direction:column;min-width:0}
 .jsum b{font-size:18px}
 .chip .cic.s.tb{width:22px;height:22px;font-size:8px}.chip .cic.s.tb.l3{font-size:6.5px}.chip .cic.s.tb.l4{font-size:5.5px}
+/* buttons on the dark selection tray */
+.picktray .btn{background:color-mix(in srgb,var(--bg) 20%,transparent);color:var(--bg);border-color:transparent;box-shadow:none}
