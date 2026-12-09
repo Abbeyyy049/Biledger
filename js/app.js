@@ -332,14 +332,15 @@ const title=e=>e.name||subName(e.sub);
 const fullName=e=>e.name||(subName(e.sub)+(e.ps&&e.pe?' '+shortPeriod(e):' '+md(e.date)));
 function timing(e){if(!e.ps||!e.pe||!e.date)return '';if(e.date<=e.ps)return '預付';if(e.date>=e.pe)return '後付';return '期間中';}
 // 報銷 (e.rb): money paid for someone else who pays it back; not your own spending, but it still left the jar
-const paid=()=>S.expenses.filter(e=>e.status==='paid'&&!e.rb);
+// 不記入收支 (e.nc): kept as a record only (and still moves the jar), left out of totals, budget, charts and reports
+const paid=()=>S.expenses.filter(e=>e.status==='paid'&&!e.rb&&!e.nc);
 const paidAll=()=>S.expenses.filter(e=>e.status==='paid');
 const notBuy=e=>catOf(e.sub)?.id!=='buy';
 // money in or out is decided by the category: categories marked kind 'in' are income
 const isInSub=sub=>catOf(sub)?.kind==='in';
 const isIn=e=>isInSub(e.sub);
 const sv=e=>isIn(e)?+e.amount:-e.amount;            // signed: income +, spending −
-const net=list=>list.reduce((t,e)=>t+sv(e),0);
+const net=list=>list.reduce((t,e)=>t+(e.nc?0:sv(e)),0);
 const spent=list=>sum(list.filter(e=>!isIn(e)));
 const earned=list=>sum(list.filter(isIn));
 
@@ -546,7 +547,7 @@ function expRow(e,pick){
     ${pick?`<span class="chk${on?' on':''}">${on?ICON.check:''}</span>`:catIcon(catOf(e.sub)?.id,false,e.sub)}
     <span class="grow"><span class="ell" style="display:block;font-weight:600">${esc(title(e))}${e.asset?`<span class="muted" style="font-weight:500">・${esc(assetShort(e.asset))}</span>`:''}</span>
       <span class="meta"><span class="tiny muted">${md(e.date)}${per?`・用 ${per}`:''}</span>
-        ${e.status==='due'?'<span class="pill due">待繳</span>':''}${e.rb?(e.rb.done?'<span class="pill">已報銷</span>':`<span class="pill due">待收回${e.rb.who?'・'+esc(e.rb.who):''}</span>`):''}${srcTag(e)}${e.flag&&canEdit()?'<span class="pill neg">待確認</span>':''}${(()=>{const n=(S.comments||[]).filter(c=>c.exp===e.id).length;return n?`<span class="pill">${ICON.chat}${n}</span>`:''})()}</span></span>
+        ${e.status==='due'?'<span class="pill due">待繳</span>':''}${e.nc?'<span class="pill">不記入收支</span>':''}${e.rb?(e.rb.done?'<span class="pill">已報銷</span>':`<span class="pill due">待收回${e.rb.who?'・'+esc(e.rb.who):''}</span>`):''}${srcTag(e)}${e.flag&&canEdit()?'<span class="pill neg">待確認</span>':''}${(()=>{const n=(S.comments||[]).filter(c=>c.exp===e.id).length;return n?`<span class="pill">${ICON.chat}${n}</span>`:''})()}</span></span>
     <span class="amt num${isIn(e)?' pos':''}">${money(sv(e),true)}</span></button>`;
 }
 const jarNote=(j,bal)=>{const t=jtype(j);
@@ -1096,6 +1097,10 @@ function expenseForm(e,preset){
     <div class="fgroup">
       <div class="f col"><label id="xsrcl">${kind==='in'?'存到哪裡':'從哪裡扣'}</label><div class="seg" id="xsrc">${srcs.map(([k,v])=>`<button type="button" data-src="${k}" aria-pressed="${e.src===k}">${esc(k===NONE&&kind==='in'?'不存進存錢罐':v)}</button>`).join('')}</div></div>
     </div>
+    <div class="fgroup">
+      <div class="f"><label>記入收支</label><div class="seg" id="xnc" style="margin-left:auto"><button type="button" data-v="0" aria-pressed="${!e.nc}">記入</button><button type="button" data-v="1" aria-pressed="${!!e.nc}">不記入</button></div></div>
+      <div class="f" id="xnch" style="min-height:0"${e.nc?'':' hidden'}><span class="hint">只留紀錄，不算進收支、預算、圖表和月報</span></div>
+    </div>
     <div class="fgroup" id="xrbg"${kind==='in'?' hidden':''}>
       <div class="f"><label>報銷</label><div class="seg" id="xrb" style="margin-left:auto"><button type="button" data-v="0" aria-pressed="${!e.rb}">不用</button><button type="button" data-v="1" aria-pressed="${!!e.rb}">要報銷</button></div></div>
       <div class="f" id="xrbw"${e.rb?'':' hidden'}><label for="xrbn">誰要還</label><input id="xrbn" type="text" list="xrbl" value="${esc(e.rb?.who||'')}" placeholder="例如：公司、媽媽"><datalist id="xrbl">${rbWhos().map(w=>`<option value="${esc(w)}">`).join('')}</datalist></div>
@@ -1137,7 +1142,8 @@ function expenseForm(e,preset){
         if(last.ps&&last.pe&&step){const ns=addDays(last.pe,1);$('#xps').value=ns;$('#xpe').value=addDays(addMonths(ns,step),-1);} }
       sync(); };
     root.querySelectorAll('[data-src]').forEach(b=>b.onclick=()=>setSrc(b.dataset.src));
-    let rbOn=!!e.rb;
+    let rbOn=!!e.rb,ncOn=!!e.nc;
+    root.querySelectorAll('#xnc [data-v]').forEach(b=>b.onclick=()=>{ncOn=b.dataset.v==='1';root.querySelectorAll('#xnc [data-v]').forEach(x=>x.setAttribute('aria-pressed',x===b));$('#xnch').hidden=!ncOn});
     root.querySelectorAll('#xrb [data-v]').forEach(b=>b.onclick=()=>{rbOn=b.dataset.v==='1';root.querySelectorAll('#xrb [data-v]').forEach(x=>x.setAttribute('aria-pressed',x===b));$('#xrbw').hidden=!rbOn;if(rbOn)$('#xrbn').focus()});
     root.querySelectorAll('[data-st]').forEach(b=>b.onclick=()=>{e.status=b.dataset.st;root.querySelectorAll('[data-st]').forEach(x=>x.setAttribute('aria-pressed',x===b));$('#xdl').textContent=e.status==='due'?'截止日':'付款日'});
     ['#xps','#xpe','#xd'].forEach(s=>$(s).oninput=sync);
@@ -1163,6 +1169,7 @@ function expenseForm(e,preset){
       e.due=e.status==='due'?e.date:'';
       if(rbOn&&kind!=='in')e.rb={...(e.rb||{}),who:$('#xrbn').value.trim()};
       else if(e.rb){const m=S.moves.find(x=>x.id===e.rb.mv);if(m){m.deleted=Date.now();B.putMove(clean(m)).catch(fail);S.moves=S.moves.filter(x=>x!==m)}delete e.rb}
+      if(ncOn)e.nc=true;else delete e.nc;
       S.fields.forEach((f,i)=>{e.extra[f]=$('#xf'+i).value});
       rcGone.filter(k=>!rcs.some(r=>r.k===k)).forEach(k=>B.delReceipt(k).catch(fail));
       rcs.filter(r=>r.data).forEach(r=>B.putReceipt(r.k,{name:r.name,type:r.type,data:r.data}).catch(fail));
@@ -1904,7 +1911,7 @@ function viewExpense(e){
     <div class="fgroup"><div class="amountin"><span class="num${isIn(e)?' pos':''}" style="font-size:36px;font-weight:700;color:${isIn(e)?'var(--pos)':'var(--ink)'}">${money(sv(e),true)}</span></div></div>
     <div class="fgroup">${row('類別',`${catIcon(c?.id,true,e.sub)} ${esc(c?.name||'')}・${esc(subName(e.sub))}`)}${row('名稱',esc(e.name))}${row('資產',e.asset?esc(assetOf(e.asset).name):'')}
       ${row(e.status==='due'?'截止日':'日期',slash(e.status==='due'?(e.due||e.date):e.date))}${row('使用期間',e.ps&&e.pe?`${slash(e.ps)} – ${slash(e.pe)}`:'')}
-      ${row(isIn(e)?'存到':'從哪裡扣',e.src===NONE?(isIn(e)?'':NONE_LABEL):esc(srcLabel(e.src)))}${row('狀態',e.status==='due'?'待繳':'')}${e.rb?row('報銷',`${e.rb.done?'已收回':'待收回'}${e.rb.who?'・'+esc(e.rb.who):''}`):''}
+      ${row(isIn(e)?'存到':'從哪裡扣',e.src===NONE?(isIn(e)?'':NONE_LABEL):esc(srcLabel(e.src)))}${row('狀態',e.status==='due'?'待繳':'')}${e.nc?row('記入收支','不記入'):''}${e.rb?row('報銷',`${e.rb.done?'已收回':'待收回'}${e.rb.who?'・'+esc(e.rb.who):''}`):''}
       ${row('備註',esc(e.note))}${S.fields.map(f=>row(esc(f),esc(e.extra?.[f]||''))).join('')}
       ${rcList(e).length?`<div class="f col"><label>收據・附件</label><div class="rclist">${rcList(e).map((r,i)=>rcChip(r,i)).join('')}</div></div>`:''}</div>
     ${commentsBlock(e.id)}</div>`,root=>{
@@ -2244,11 +2251,11 @@ function quickRecord(kind,id){
 /* ---------- all ledgers together (read only) ---------- */
 function ledgerSummary(d){
   const cfg=d.cfg||{},kind={},cat={};(cfg.cats||[]).forEach(c=>(c.subs||[]).forEach(x=>{kind[x.id]=c.kind==='in';cat[x.id]=c.id}));
-  const paidL=(d.expenses||[]).filter(e=>e.status==='paid'),fs=+cfg.fyStart||1,y=+TODAY.slice(0,4),fy=+TODAY.slice(5,7)>=fs?y:y-1;
+  const paidJ=(d.expenses||[]).filter(e=>e.status==='paid'),paidL=paidJ.filter(e=>!e.rb&&!e.nc),fs=+cfg.fyStart||1,y=+TODAY.slice(0,4),fy=+TODAY.slice(5,7)>=fs?y:y-1;
   const ys=`${fy}-${pad(fs)}-01`,ye=addDays(addMonths(ys,12),-1),ym=TODAY.slice(0,7);
   const tot=l=>({inc:l.filter(e=>kind[e.sub]).reduce((t,e)=>t+ +e.amount,0),out:l.filter(e=>!kind[e.sub]).reduce((t,e)=>t+ +e.amount,0)});
   const ops=paidL.filter(e=>cat[e.sub]!=='buy');
-  const jars=(cfg.jars||[]).map(j=>({name:j.name,bal:(d.moves||[]).filter(m=>m.jar===j.id).reduce((t,m)=>t+(m.kind==='in'?+m.amount:-m.amount),0)+paidL.filter(e=>e.src===j.id).reduce((t,e)=>t+(kind[e.sub]?+e.amount:-e.amount),0)}));
+  const jars=(cfg.jars||[]).map(j=>({name:j.name,bal:(d.moves||[]).filter(m=>m.jar===j.id).reduce((t,m)=>t+(m.kind==='in'?+m.amount:-m.amount),0)+paidJ.filter(e=>e.src===j.id).reduce((t,e)=>t+(kind[e.sub]?+e.amount:-e.amount),0)}));
   return {cur:cfg.currency||'AUD',fyName:fs===1?`${fy} 年`:`${fy}–${String(fy+1).slice(2)} 財年`,month:tot(ops.filter(e=>e.date.startsWith(ym))),year:tot(ops.filter(e=>e.date>=ys&&e.date<=ye)),jars,due:(d.expenses||[]).filter(e=>e.status==='due').length};
 }
 function allLedgersSheet(){

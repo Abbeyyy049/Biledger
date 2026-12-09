@@ -107,7 +107,7 @@ export async function exportWorkbook(X) {
   const fs = +X.fyStart || 1, fyOf = d => (+d.slice(5, 7) >= fs ? +d.slice(0, 4) : +d.slice(0, 4) - 1);
   const fyName = fy => fs === 1 ? `${fy} 年` : `${fy}–${String(fy + 1).slice(2)} 財年`;
   const fyRange = fy => fs === 1 ? `${fy}/01/01 – ${fy}/12/31` : `${fy}/${String(fs).padStart(2, '0')}/01 – ${fy + 1}/${String(fs - 1).padStart(2, '0')}/${new Date(Date.UTC(fy + 1, fs - 1, 0)).getUTCDate()}`;
-  const paid = S.expenses.filter(e => e.status === 'paid' && !e.rb); // 報銷 is not your own spending
+  const paid = S.expenses.filter(e => e.status === 'paid' && !e.rb && !e.nc); // 報銷 is not your own spending; 不記入收支 is a record only
   const years = [...new Set(paid.map(e => fyOf(e.date)))].sort().reverse();
   const L = n => { let t = ''; for (n += 1; n > 0; n = Math.floor((n - 1) / 26)) t = String.fromCharCode(65 + (n - 1) % 26) + t; return t; }; // 0 -> A
   const cName = sub => X.catOf(sub)?.name || '';
@@ -135,7 +135,7 @@ export async function exportWorkbook(X) {
   ex.forEach((e, i) => {
     const income = X.isIn(e), per = e.ps && e.pe ? `${e.ps.replace(/-/g, '/')} – ${e.pe.slice(5).replace('-', '/')}` : '';
     bodyRow(ws, first + i, DC, [utc(e.date), income ? '收入' : '支出', cName(e.sub), X.subName(e.sub), e.name || '', aName(e.asset), income ? +e.amount : null, income ? null : +e.amount,
-      jarName(e), e.rb ? (e.rb.done ? '已報銷' : '待收回報銷') : e.status === 'paid' ? '已付' : '待繳', e.note || '', ...(hasPeriod ? [per] : []), ...fields.map(f => e.extra?.[f] || ''), ...(hasRcpt ? [e.files?.length > 1 ? e.files.length + ' 個' : e.receipt ? '有' : ''] : [])], i, FMT);
+      jarName(e), e.rb ? (e.rb.done ? '已報銷' : '待收回報銷') : e.nc ? '不記入收支' : e.status === 'paid' ? '已付' : '待繳', e.note || '', ...(hasPeriod ? [per] : []), ...fields.map(f => e.extra?.[f] || ''), ...(hasRcpt ? [e.files?.length > 1 ? e.files.length + ' 個' : e.receipt ? '有' : ''] : [])], i, FMT);
   });
   ws.getCell('F3').value = '篩選後合計'; ws.getRow(3).height = 20; ws.getCell('F3').font = font({ bold: true }); ws.getCell('F3').alignment = { horizontal: 'right' };
   [['G3', `SUBTOTAL(109,G${first}:G${last})`, inc(ex)], ['H3', `SUBTOTAL(109,H${first}:H${last})`, out(ex)]].forEach(([a, f, v]) => { const c = ws.getCell(a); c.value = { formula: f, result: v }; c.font = font({ bold: true }); c.numFmt = FMT.money; c.border = { bottom: { style: 'thin', color: { argb: C.head } } }; });

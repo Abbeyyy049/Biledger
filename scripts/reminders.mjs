@@ -53,7 +53,7 @@ export function remindersFor(ledger, today, types = { bills: true, jars: true },
       const step = CYC_MONTHS[b.cycle];
       if (!b.on || !step || subInfo[b.sub]?.income) continue;
       if (due.some(e => e.asset === b.asset && e.sub === b.sub)) continue;
-      const hist = paid.filter(e => !e.rb && e.asset === b.asset && e.sub === b.sub).sort((x, y) => (x.date < y.date ? -1 : 1));
+      const hist = paid.filter(e => !e.rb && !e.nc && e.asset === b.asset && e.sub === b.sub).sort((x, y) => (x.date < y.date ? -1 : 1));
       const next = hist.length ? addMonths(hist.at(-1).date, step) : b.first || null;
       if (!next) continue;
       const days = daysBetween(today, next);
@@ -91,7 +91,7 @@ export function remindersFor(ledger, today, types = { bills: true, jars: true },
     if (total > 0) {
       const inBudget = new Set((cfg.bills || []).filter(b => b.on && b.inBudget !== false && CYC_MONTHS[b.cycle] && !subInfo[b.sub]?.income).map(b => b.asset + '|' + b.sub));
       const anyBill = new Set((cfg.bills || []).map(b => b.asset + '|' + b.sub));
-      const spend = paid.filter(e => !e.rb && !subInfo[e.sub]?.income && e.date >= start && e.date < end);
+      const spend = paid.filter(e => !e.rb && !e.nc && !subInfo[e.sub]?.income && e.date >= start && e.date < end);
       let used = spend.filter(e => inBudget.has(e.asset + '|' + e.sub)).reduce((t, e) => t + +e.amount, 0);
       if (+bud.extra > 0) used += spend.filter(e => subInfo[e.sub]?.cat !== 'buy' && !anyBill.has(e.asset + '|' + e.sub)).reduce((t, e) => t + +e.amount, 0);
       const pct = used / total, level = pct >= 1 ? 100 : pct >= 0.9 ? 90 : 0;
