@@ -928,35 +928,58 @@ function renderJar(){
       <span style="text-align:right"><span class="amt num" style="display:block;${r.amount>0?'color:var(--accent)':''}">${money(r.amount,true)}</span><span class="tiny num ${r.bal<0?'':'faint'}" style="${r.bal<0?'color:var(--neg)':''}">餘 ${money(r.bal)}</span></span></button>`).join('')||'<div class="empty">還沒有紀錄</div>'}</div>
   </div>`;
 }
+// 匯出明細: a jar's statement for a period (opening, in, out, closing), copied as text or saved as a CSV that Excel opens.
+// When bills are paid from this jar, the forecast and 建議存入 (how much to put in) are added below.
 function requestSheet(jid){
-  const j=jarOf(jid),l=jarLedger(jid),bal=l.length?l.at(-1).bal:0;
+  const j=jarOf(jid),l=jarLedger(jid);
   let lastIn=-1;l.forEach((r,i)=>{if(r.amount>0)lastIn=i});
-  const since=l.slice(Math.max(0,lastIn));
-  let months=j.months||12, off=new Set();
+  const mStart=TODAY.slice(0,8)+'01',pm=addMonths(mStart,-1),[fs]=fyRange(fyOf(TODAY));
+  const P={since:['上次存入起',l[Math.max(0,lastIn)]?.date||TODAY,TODAY],month:['本月',mStart,TODAY],last:['上個月',pm,addDays(mStart,-1)],fy:['本財年',fs,TODAY],custom:['自訂']};
+  let months=j.months||12,off=new Set(),hasFc=forecast(jid,12).length>0;
+  let per=j.per&&P[j.per]?j.per:hasFc?'since':'month',from=j.from||mStart,to=j.to||TODAY;
   openSheet('匯出明細',`<div class="form">
     <div class="fgroup">
-      <div class="f"><label>預估未來</label><div class="seg" style="margin-left:auto" id="rm">${[3,6,12].map(m=>`<button type="button" data-m="${m}" aria-pressed="${m===months}">${m} 個月</button>`).join('')}</div></div>
-      <div id="estlist"></div>
+      <div class="f col"><label>期間</label><div class="seg" id="rp">${Object.entries(P).map(([k,v])=>`<button type="button" data-p="${k}" aria-pressed="${k===per}">${v[0]}</button>`).join('')}</div></div>
+      <div class="f" id="rcust" hidden><label>從</label><span class="inline" style="margin-left:auto"><input id="rfrom" type="date"><span class="small muted">到</span><input id="rto" type="date"></span></div>
     </div>
-    <div class="hint">依照每筆固定帳單的預估金額（和「預算」頁同一套算法）和週期來估算，只算從「${esc(j.name)}」扣的帳單。不想算進去的，點一下取消勾選。</div>
-    <div class="card pad stack" style="gap:6px" id="calc"></div>
+    <div class="card pad stack" style="gap:6px" id="rsum"></div>
+    ${hasFc?`<details class="how" id="rfc"${per==='since'?' open':''}><summary>未來要繳和建議存入</summary>
+      <div class="fgroup" style="margin-top:10px"><div class="f"><label>預估未來</label><div class="seg" style="margin-left:auto" id="rm">${[3,6,12].map(m=>`<button type="button" data-m="${m}" aria-pressed="${m===months}">${m} 個月</button>`).join('')}</div></div><div id="estlist"></div></div>
+      <div class="hint">只算從「${esc(j.name)}」扣的固定帳單，金額和「預算」頁同一套算法。不想算進去的點一下取消勾選。</div>
+      <div class="card pad stack" style="gap:6px" id="calc"></div></details>`:''}
     <pre class="req" id="reqtxt"></pre>
-    <button class="btn primary" id="copy">複製文字</button></div>`,root=>{
+    <div class="row" style="gap:8px"><button class="btn primary grow" id="copy">複製文字</button><button class="btn grow" id="rcsv">下載 Excel（CSV）</button></div></div>`,root=>{
     const $=s=>root.querySelector(s);
+    $('#rfrom').value=from;$('#rto').value=to;
+    const range=()=>per==='custom'?[from,to]:[P[per][1],P[per][2]];
     const draw=()=>{
-      const items=forecast(jid,months), flow=items.filter(i=>!off.has(i.key)).reduce((t,i)=>t+i.total,0), need=Math.max(0,-(bal+flow));
-      $('#estlist').innerHTML=items.map(i=>`<button class="est" data-k="${i.key}"><span class="chk${off.has(i.key)?'':' on'}">${off.has(i.key)?'':ICON.check}</span><span class="grow"><span class="ell" style="display:block;font-weight:600">${esc(i.label)}</span><span class="tiny muted">${i.note}・${i.n} 次 × 約 <span class="num">${money(i.each)}</span></span></span><span class="num" style="font-weight:600">${money(i.total)}</span></button>`).join('')||'<div class="empty">這段時間沒有預估的帳單</div>';
-      $('#calc').innerHTML=`<div class="row between small"><span class="muted">罐子目前餘額</span><span class="num">${money(bal)}</span></div>
-        <div class="row between small"><span class="muted">未來 ${months} 個月預估</span><span class="num">${money(flow)}</span></div>
-        <div class="row between small"><span class="muted">兩個加起來</span><span class="num">${money(bal+flow)}</span></div>
-        <div class="row between" style="border-top:1px solid var(--line);padding-top:8px"><b>建議存入</b><b class="num" style="font-size:20px">${money(need)}</b></div>`;
-      $('#reqtxt').textContent=`${j.name}・資金明細（${slash(since[0]?.date||TODAY)} 起）\n\n`+since.map(r=>`${slash(r.date).slice(5)}  ${r.exp?withAsset(fullName(r.exp),r.exp.asset):r.label}  ${money(r.amount,true)}`).join('\n')+
-        `\n\n目前餘額：${money(bal)}${bal<0?'（餘額不足）':''}\n\n未來 ${months} 個月預估：\n`+items.filter(i=>!off.has(i.key)).map(i=>`・${i.label} ${i.n} 次 約 ${money(i.total)}`).join('\n')+
-        `\n預估合計：${money(flow)}\n\n建議存入：${money(need)}`;
-      root.querySelectorAll('.est').forEach(b=>b.onclick=()=>{off.has(b.dataset.k)?off.delete(b.dataset.k):off.add(b.dataset.k);draw()});
+      const [a,b]=range(),rows=l.filter(r=>r.date>=a&&r.date<=b),before=l.filter(r=>r.date<a),open=before.length?before.at(-1).bal:0;
+      const inn=rows.filter(r=>r.amount>0).reduce((t,r)=>t+r.amount,0),out=rows.filter(r=>r.amount<0).reduce((t,r)=>t+r.amount,0),close=open+inn+out;
+      $('#rcust').hidden=per!=='custom';
+      const line=(k,v,b,sg)=>`<div class="row between ${b?'':'small'}"${b?' style="border-top:1px solid var(--line);padding-top:8px"':''}><span class="${b?'':'muted'}">${b?`<b>${k}</b>`:k}</span>${b?`<b class="num">${money(v)}</b>`:`<span class="num">${money(v,sg)}</span>`}</div>`;
+      $('#rsum').innerHTML=`<div class="tiny muted">${slash(a)} – ${slash(b)}・${rows.length} 筆</div>`+line('期初餘額',open)+line('存入／收入',inn,0,1)+line('支出／取出',out,0,1)+line('期末餘額',close,1);
+      let txt=`${j.name}・明細（${slash(a)} – ${slash(b)}）\n\n期初餘額：${money(open)}\n`+(rows.map(r=>`${slash(r.date).slice(5)}  ${r.exp?withAsset(fullName(r.exp),r.exp.asset):r.label}  ${money(r.amount,true)}`).join('\n')||'（這段期間沒有紀錄）')+
+        `\n\n存入／收入：${money(inn,true)}\n支出／取出：${money(out,true)}\n期末餘額：${money(close)}`;
+      if(hasFc){const items=forecast(jid,months),flow=items.filter(i=>!off.has(i.key)).reduce((t,i)=>t+i.total,0),bal=jarBalance(jid),need=Math.max(0,-(bal+flow));
+        $('#estlist').innerHTML=items.map(i=>`<button class="est" data-k="${i.key}"><span class="chk${off.has(i.key)?'':' on'}">${off.has(i.key)?'':ICON.check}</span><span class="grow"><span class="ell" style="display:block;font-weight:600">${esc(i.label)}</span><span class="tiny muted">${i.note}・${i.n} 次 × 約 <span class="num">${money(i.each)}</span></span></span><span class="num" style="font-weight:600">${money(i.total)}</span></button>`).join('')||'<div class="empty">這段時間沒有預估的帳單</div>';
+        $('#calc').innerHTML=`<div class="row between small"><span class="muted">目前餘額</span><span class="num">${money(bal)}</span></div><div class="row between small"><span class="muted">未來 ${months} 個月要繳</span><span class="num">${money(flow)}</span></div><div class="row between" style="border-top:1px solid var(--line);padding-top:8px"><b>建議存入</b><b class="num" style="font-size:20px">${money(need)}</b></div>`;
+        root.querySelectorAll('.est').forEach(x=>x.onclick=()=>{off.has(x.dataset.k)?off.delete(x.dataset.k):off.add(x.dataset.k);draw()});
+        if($('#rfc').open)txt+=`\n\n未來 ${months} 個月要繳：\n`+items.filter(i=>!off.has(i.key)).map(i=>`・${i.label} ${i.n} 次 約 ${money(i.total)}`).join('\n')+`\n合計：${money(flow)}\n建議存入：${money(need)}`;
+      }
+      $('#reqtxt').textContent=txt;
+      return {a,b,rows,open,close};
     };
-    root.querySelectorAll('#rm [data-m]').forEach(b=>b.onclick=()=>{months=+b.dataset.m;j.months=months;saveCfg();root.querySelectorAll('#rm [data-m]').forEach(x=>x.setAttribute('aria-pressed',x===b));draw()});
+    root.querySelectorAll('#rp [data-p]').forEach(x=>x.onclick=()=>{per=x.dataset.p;j.per=per;saveCfg();root.querySelectorAll('#rp [data-p]').forEach(y=>y.setAttribute('aria-pressed',y===x));draw()});
+    $('#rfrom').onchange=()=>{from=$('#rfrom').value||from;j.from=from;saveCfg();draw()};$('#rto').onchange=()=>{to=$('#rto').value||to;j.to=to;saveCfg();draw()};
+    root.querySelectorAll('#rm [data-m]').forEach(x=>x.onclick=()=>{months=+x.dataset.m;j.months=months;saveCfg();root.querySelectorAll('#rm [data-m]').forEach(y=>y.setAttribute('aria-pressed',y===x));draw()});
+    if($('#rfc'))$('#rfc').addEventListener('toggle',draw);
     $('#copy').onclick=()=>{const p=$('#reqtxt'),t=p.textContent;(navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(()=>toast('已複製')).catch(()=>{const r=document.createRange();r.selectNodeContents(p);const s=getSelection();s.removeAllRanges();s.addRange(r);toast('已選取，請長按複製')})};
+    $('#rcsv').onclick=()=>{const {a,b,rows,open,close}=draw(),q=v=>`"${String(v).replace(/"/g,'""')}"`,n=v=>(+v).toFixed(cur()[2]);
+      const lines=[['日期','項目','資產','類別','金額','餘額','備註'].map(q).join(','),[a,'期初餘額','','','',n(open),''].map(q).join(','),
+        ...rows.map(r=>[r.date,r.exp?fullName(r.exp):r.label,r.exp?.asset?assetOf(r.exp.asset).name:'',r.exp?subName(r.exp.sub):(r.mv?.xfer?'互轉':r.amount>0?'存入':'取出'),n(r.amount),n(r.bal),r.exp?.note||r.mv?.note||''].map(q).join(',')),
+        [b,'期末餘額','','','',n(close),''].map(q).join(',')];
+      const blob=new Blob(['﻿'+lines.join('\r\n')],{type:'text/csv;charset=utf-8'}),x=document.createElement('a');
+      x.href=URL.createObjectURL(blob);x.download=`${j.name}_明細_${a}_${b}.csv`;document.body.appendChild(x);x.click();setTimeout(()=>{URL.revokeObjectURL(x.href);x.remove()},4000);toast('已下載')};
     draw();
   });
 }
