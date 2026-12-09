@@ -534,3 +534,13 @@ details.adv[open] summary::after{transform:rotate(90deg)}
 /* ledger template picker (also on the sign-in card) */
 .tplbox{text-align:left;gap:8px;width:100%}
 .tplbox .label{margin:0}
+/* jar icons: text badges look like a bank logo; jar totals */
+.cic.tb{background:var(--k);color:#fff;font-weight:800;font-size:14px;letter-spacing:-.02em;line-height:1;white-space:nowrap;overflow:hidden}
+.cic.tb.l3{font-size:11px}.cic.tb.l4{font-size:9px}
+.cic.s.tb{font-size:10.5px}.cic.s.tb.l3{font-size:8.5px}.cic.s.tb.l4{font-size:7px}
+.label.jl{display:inline-flex;align-items:center;gap:6px}
+.chip .cic.s{margin-left:-6px}
+.jsum{display:flex;gap:10px;justify-content:space-between;flex-wrap:wrap}
+.jsum>div{display:flex;flex-direction:column;min-width:0}
+.jsum b{font-size:18px}
+.chip .cic.s.tb{width:22px;height:22px;font-size:8px}.chip .cic.s.tb.l3{font-size:6.5px}.chip .cic.s.tb.l4{font-size:5.5px}

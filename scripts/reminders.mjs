@@ -53,7 +53,7 @@ export function remindersFor(ledger, today, types = { bills: true, jars: true },
       const step = CYC_MONTHS[b.cycle];
       if (!b.on || !step || subInfo[b.sub]?.income) continue;
       if (due.some(e => e.asset === b.asset && e.sub === b.sub)) continue;
-      const hist = paid.filter(e => e.asset === b.asset && e.sub === b.sub).sort((x, y) => (x.date < y.date ? -1 : 1));
+      const hist = paid.filter(e => !e.rb && e.asset === b.asset && e.sub === b.sub).sort((x, y) => (x.date < y.date ? -1 : 1));
       const next = hist.length ? addMonths(hist.at(-1).date, step) : b.first || null;
       if (!next) continue;
       const days = daysBetween(today, next);
@@ -74,6 +74,8 @@ export function remindersFor(ledger, today, types = { bills: true, jars: true },
   if (types.jars !== false) {
     for (const j of cfg.jars || []) {
       if (!(+j.alert > 0)) continue;
+      // credit cards never warn; investments only when they count as money you can use
+      if (j.type === 'credit' || (j.type === 'invest' && !j.avail)) continue;
       const moves = (ledger.moves || []).filter(m => m.jar === j.id).reduce((t, m) => t + (m.kind === 'in' ? +m.amount : -m.amount), 0);
       const recs = paid.filter(e => e.src === j.id && e.src !== NO_JAR).reduce((t, e) => t + (subInfo[e.sub]?.income ? +e.amount : -e.amount), 0);
       const balance = Math.round((moves + recs) * 100) / 100;
@@ -89,7 +91,7 @@ export function remindersFor(ledger, today, types = { bills: true, jars: true },
     if (total > 0) {
       const inBudget = new Set((cfg.bills || []).filter(b => b.on && b.inBudget !== false && CYC_MONTHS[b.cycle] && !subInfo[b.sub]?.income).map(b => b.asset + '|' + b.sub));
       const anyBill = new Set((cfg.bills || []).map(b => b.asset + '|' + b.sub));
-      const spend = paid.filter(e => !subInfo[e.sub]?.income && e.date >= start && e.date < end);
+      const spend = paid.filter(e => !e.rb && !subInfo[e.sub]?.income && e.date >= start && e.date < end);
       let used = spend.filter(e => inBudget.has(e.asset + '|' + e.sub)).reduce((t, e) => t + +e.amount, 0);
       if (+bud.extra > 0) used += spend.filter(e => subInfo[e.sub]?.cat !== 'buy' && !anyBill.has(e.asset + '|' + e.sub)).reduce((t, e) => t + +e.amount, 0);
       const pct = used / total, level = pct >= 1 ? 100 : pct >= 0.9 ? 90 : 0;
@@ -116,7 +118,7 @@ export function messageFor(ledgerName, r, currency) {
   ];
   if (r.budget) lines.push(r.budget.level >= 100 ? `今年的支出已超出預算（${fmt(r.budget.used)}／預算 ${fmt(r.budget.total)}）` : `今年預算已經用了 ${Math.floor(r.budget.pct * 100)}%（${fmt(r.budget.used)}／${fmt(r.budget.total)}）`);
   if (r.log) lines.push(`已經 ${r.log.days} 天沒有記帳了（上次 ${md(r.log.last)}），記得把最近的收支補上`);
-  if (r.backup) lines.push(r.backup.days === null ? '每月備份提醒：還沒有匯出過 Excel 備份，到「設定 → 帳號」匯出一份' : `每月備份提醒：上次匯出 Excel 是 ${r.backup.days} 天前，記得再匯出一份`);
+  if (r.backup) lines.push(r.backup.days === null ? '每月備份提醒：還沒有備份過，到「設定 → 帳號 → 備份到 iCloud」存一份' : `每月備份提醒：上次備份是 ${r.backup.days} 天前，到「設定 → 帳號 → 備份到 iCloud」存一份`);
   if (!lines.length) return null;
   const title = r.bills.length
     ? `${ledgerName}：${r.bills.length} 筆帳單${r.bills.some(b => b.days < 0) ? '要繳（含逾期）' : '快到期'}`
