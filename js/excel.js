@@ -108,6 +108,8 @@ export async function exportWorkbook(X) {
   const fyName = fy => fs === 1 ? `${fy} 年` : `${fy}–${String(fy + 1).slice(2)} 財年`;
   const fyRange = fy => fs === 1 ? `${fy}/01/01 – ${fy}/12/31` : `${fy}/${String(fs).padStart(2, '0')}/01 – ${fy + 1}/${String(fs - 1).padStart(2, '0')}/${new Date(Date.UTC(fy + 1, fs - 1, 0)).getUTCDate()}`;
   const paid = S.expenses.filter(e => e.status === 'paid' && !e.rb && !e.nc); // 報銷 is not your own spending; 不記入收支 is a record only
+  // jar balances count every paid record, 報銷 and 不記入收支 included: the money still left or entered the jar (same as jarLedger / paidAll in the app)
+  const paidJar = S.expenses.filter(e => e.status === 'paid');
   const years = [...new Set(paid.map(e => fyOf(e.date)))].sort().reverse();
   const L = n => { let t = ''; for (n += 1; n > 0; n = Math.floor((n - 1) / 26)) t = String.fromCharCode(65 + (n - 1) % 26) + t; return t; }; // 0 -> A
   const cName = sub => X.catOf(sub)?.name || '';
@@ -128,7 +130,7 @@ export async function exportWorkbook(X) {
   const DC = [{ h: '日期', w: 11.5, fmt: 'date' }, { h: '收支', w: 6, align: 'center' }, { h: '大類', w: 11 }, { h: '類別', w: 15 }, { h: '說明', w: 22, wrap: true }, { h: '資產', w: 14 },
     { h: '收入', w: 12.5, fmt: 'money' }, { h: '支出', w: 12.5, fmt: 'money' }, { h: '存錢罐', w: 11, align: 'center' }, { h: '狀態', w: 6.5, align: 'center' }, { h: '備註', w: 30, wrap: true },
     ...(hasPeriod ? [{ h: '使用期間', w: 21, align: 'center' }] : []), ...fields.map(f => ({ h: f, w: 14 })), ...(hasRcpt ? [{ h: '收據', w: 6, align: 'center' }] : [])];
-  const ws = newSheet(wb, '收支明細', { title: '收支明細', sub: subLine('・依日期排列・用表頭的 ▼ 可以篩選，第 3 列的合計會跟著變'), landscape: true, freeze: { y: 4, x: 1 }, ledger });
+  const ws = newSheet(wb, '收支明細', { title: '收支明細', sub: subLine('・依日期排列・用表頭的 ▼ 可以篩選・第 3 列只合計狀態「已付」的（不含待繳、報銷、不記入收支，和 App 的總額相同），篩選後會跟著變'), landscape: true, freeze: { y: 4, x: 1 }, ledger });
   const ex = [...S.expenses].sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
   const first = 5, last = 4 + Math.max(ex.length, 1);
   headRow(ws, 4, DC);
@@ -137,9 +139,12 @@ export async function exportWorkbook(X) {
     bodyRow(ws, first + i, DC, [utc(e.date), income ? '收入' : '支出', cName(e.sub), X.subName(e.sub), e.name || '', aName(e.asset), income ? +e.amount : null, income ? null : +e.amount,
       jarName(e), e.rb ? (e.rb.done ? '已報銷' : '待收回報銷') : e.nc ? '不記入收支' : e.status === 'paid' ? '已付' : '待繳', e.note || '', ...(hasPeriod ? [per] : []), ...fields.map(f => e.extra?.[f] || ''), ...(hasRcpt ? [e.files?.length > 1 ? e.files.length + ' 個' : e.receipt ? '有' : ''] : [])], i, FMT);
   });
-  ws.getCell('F3').value = '篩選後合計'; ws.getRow(3).height = 20; ws.getCell('F3').font = font({ bold: true }); ws.getCell('F3').alignment = { horizontal: 'right' };
-  [['G3', `SUBTOTAL(109,G${first}:G${last})`, inc(ex)], ['H3', `SUBTOTAL(109,H${first}:H${last})`, out(ex)]].forEach(([a, f, v]) => { const c = ws.getCell(a); c.value = { formula: f, result: v }; c.font = font({ bold: true }); c.numFmt = FMT.money; c.border = { bottom: { style: 'thin', color: { argb: C.head } } }; });
-  ws.mergeCells('I3:J3'); const nI = ws.getCell('I3'); nI.value = { formula: 'G3-H3', result: r2(inc(ex) - out(ex)) }; nI.numFmt = `"淨額 "${FMT.money}`; nI.font = font({ bold: true }); nI.alignment = { horizontal: 'center' };
+  // totals count only 已付 rows (as paid() in the app); SUBTOTAL over OFFSET keeps them following the filter
+  const exP = ex.filter(e => e.status === 'paid' && !e.rb && !e.nc);
+  const shown = c => `SUMPRODUCT(SUBTOTAL(109,OFFSET(${c}${first},ROW(${c}${first}:${c}${last})-ROW(${c}${first}),0)),--(J${first}:J${last}="已付"))`;
+  ws.getCell('F3').value = '已付合計'; ws.getRow(3).height = 20; ws.getCell('F3').font = font({ bold: true }); ws.getCell('F3').alignment = { horizontal: 'right' };
+  [['G3', shown('G'), inc(exP)], ['H3', shown('H'), out(exP)]].forEach(([a, f, v]) => { const c = ws.getCell(a); c.value = { formula: f, result: v }; c.font = font({ bold: true }); c.numFmt = FMT.money; c.border = { bottom: { style: 'thin', color: { argb: C.head } } }; });
+  ws.mergeCells('I3:J3'); const nI = ws.getCell('I3'); nI.value = { formula: 'G3-H3', result: r2(inc(exP) - out(exP)) }; nI.numFmt = `"淨額 "${FMT.money}`; nI.font = font({ bold: true }); nI.alignment = { horizontal: 'center' };
   ws.autoFilter = { from: { row: 4, column: 1 }, to: { row: last, column: DC.length } };
   ws.pageSetup.printTitlesRow = '4:4';
   const R = c => `'收支明細'!$${c}$${first}:$${c}$${last}`;
@@ -225,7 +230,7 @@ export async function exportWorkbook(X) {
     const w = newSheet(wb, name, { title: `存錢罐：${j.name}`, sub: `${j.desc ? j.desc + '・' : ''}${subLine('・負數代表餘額不足')}`, freeze: { y: 7 }, ledger });
     const rows = [
       ...S.moves.filter(m => m.jar === j.id).map(m => ({ d: m.date, lab: X.moveLabel(m), a: '', i: m.kind === 'in' ? +m.amount : null, o: m.kind === 'in' ? null : +m.amount })),
-      ...paid.filter(e => e.src === j.id).map(e => ({ d: e.date, lab: e.name || X.subName(e.sub), a: aName(e.asset), i: X.isIn(e) ? +e.amount : null, o: X.isIn(e) ? null : +e.amount })),
+      ...paidJar.filter(e => e.src === j.id).map(e => ({ d: e.date, lab: e.name || X.subName(e.sub), a: aName(e.asset), i: X.isIn(e) ? +e.amount : null, o: X.isIn(e) ? null : +e.amount })),
     ].sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : (a.i == null) - (b.i == null));
     const cols = [{ h: '日期', w: 11.5, fmt: 'date' }, { h: '說明', w: 30, wrap: true }, { h: '資產', w: 16 }, { h: '存入', w: 13, fmt: 'money' }, { h: '扣除', w: 13, fmt: 'money' }, { h: '餘額', w: 14, fmt: 'money', bold: true }];
     headRow(w, 7, cols);

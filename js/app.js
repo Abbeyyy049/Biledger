@@ -3,7 +3,7 @@ import { exportWorkbook, parseWorkbook, exportMonthReport } from './excel.js';
 import { GROUPS, svg as isvg, hasIcon } from './icons.js';
 import { initLock, showLock, lockCfg, lockOn, setPin, checkPin, setLockOpt, clearLock, bioAvailable, bioRegister, lockPad, lockKind } from './lock.js';
 initLock(()=>B.logout());
-const APP_VER='40'; // keep in step with the cache name in sw.js
+const APP_VER='41'; // keep in step with the cache name in sw.js
 
 const ICON = {
   gear:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
@@ -26,6 +26,8 @@ const RENAME = ['elec','water','internet','phone','bodycorp','council','rego','c
 const pad=n=>String(n).padStart(2,'0');
 const iso=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
 const parse=s=>{const [y,m,d]=s.split('-').map(Number);return new Date(y,m-1,d)};
+// a real calendar day in yyyy-mm-dd (2025-02-31 is not)
+const realDate=s=>/^\d{4}-\d{2}-\d{2}$/.test(s||'')&&iso(parse(s))===s;
 const TODAY=iso(new Date());
 const addMonths=(s,n)=>{const d=parse(s),day=d.getDate();d.setDate(1);d.setMonth(d.getMonth()+n);d.setDate(Math.min(day,new Date(d.getFullYear(),d.getMonth()+1,0).getDate()));return iso(d)};
 const addDays=(s,n)=>{const d=parse(s);d.setDate(d.getDate()+n);return iso(d)};
@@ -36,6 +38,8 @@ const WEEK='日一二三四五六';
 // currency code -> [name, symbol, decimals]; only changes how amounts are shown, nothing is converted
 const CUR={AUD:['澳幣','$',2],TWD:['新台幣','NT$',0],USD:['美元','US$',2],NZD:['紐西蘭幣','NZ$',2],CAD:['加幣','C$',2],HKD:['港幣','HK$',2],SGD:['新加坡幣','S$',2],JPY:['日圓','¥',0],CNY:['人民幣','¥',2],KRW:['韓元','₩',0],EUR:['歐元','€',2],GBP:['英鎊','£',2]};
 const cur=()=>CUR[S.currency]||CUR.AUD;
+// amounts are kept to the currency's decimals (NT$ and ¥: none, others: 2), so what is saved is what is shown and added up
+const roundAmt=a=>{const k=10**cur()[2];return Math.round((+a+Number.EPSILON)*k)/k};
 const zeroText=()=>cur()[2]?'0.00':'0';
 const money=(n,sign)=>{n=+n||0;const [,sym,dp]=cur();const s=Math.abs(n).toLocaleString('en-US',{minimumFractionDigits:dp,maximumFractionDigits:dp});return (n<0?'−':(sign&&n>0?'+':''))+sym+s};
 const money0=n=>{const [,sym]=cur();return (n<0?'−':'')+sym+Math.round(Math.abs(n)).toLocaleString('en-US')};
@@ -76,7 +80,9 @@ async function uploadFont(file){
   CUSTOM_FONT=null;await loadCustomFont();
 }
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const uid=p=>p+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+// new ids: prefix + a random UUID (122 random bits), so ids made in the same millisecond (a big import) never collide.
+// Older ids (prefix + time + 4 random characters) are only ever compared as plain strings, so they keep working.
+const uid=p=>p+(crypto.randomUUID?crypto.randomUUID():[...crypto.getRandomValues(new Uint8Array(16))].map(b=>b.toString(16).padStart(2,'0')).join(''));
 const sum=a=>a.reduce((t,e)=>t+(+e.amount||0),0);
 
 /* ---------- state ---------- */
@@ -336,14 +342,20 @@ const fullName=e=>e.name||(subName(e.sub)+(e.ps&&e.pe?' '+shortPeriod(e):' '+md(
 function timing(e){if(!e.ps||!e.pe||!e.date)return '';if(e.date<=e.ps)return '預付';if(e.date>=e.pe)return '後付';return '期間中';}
 // 報銷 (e.rb): money paid for someone else who pays it back; not your own spending, but it still left the jar
 // 不記入收支 (e.nc): kept as a record only (and still moves the jar), left out of totals, budget, charts and reports
-const paid=()=>S.expenses.filter(e=>e.status==='paid'&&!e.rb&&!e.nc);
+// counts: a record that goes into income / spending totals (home, month report, charts, list totals): paid, not 報銷, not 不記入收支
+const counts=e=>e.status==='paid'&&!e.rb&&!e.nc;
+const paid=()=>S.expenses.filter(counts);
 const paidAll=()=>S.expenses.filter(e=>e.status==='paid');
 const notBuy=e=>catOf(e.sub)?.id!=='buy';
 // money in or out is decided by the category: categories marked kind 'in' are income
 const isInSub=sub=>catOf(sub)?.kind==='in';
 const isIn=e=>isInSub(e.sub);
 const sv=e=>isIn(e)?+e.amount:-e.amount;            // signed: income +, spending −
-const net=list=>list.reduce((t,e)=>t+(e.nc?0:sv(e)),0);
+const net=list=>list.reduce((t,e)=>t+(counts(e)?sv(e):0),0);   // same scope as paid(), so a month adds up the same everywhere
+const netAll=list=>list.reduce((t,e)=>t+sv(e),0);                // every record given (the ticked ones in the list)
+// what a total leaves out, e.g. "不含待繳 2・報銷 1"
+const leftOut=list=>{const d=list.filter(e=>e.status!=='paid'&&!e.rb&&!e.nc).length,r=list.filter(e=>e.rb).length,n=list.filter(e=>e.nc&&!e.rb).length;
+  const p=[d&&`待繳 ${d}`,r&&`報銷 ${r}`,n&&`不記入 ${n}`].filter(Boolean);return p.length?'不含'+p.join('・'):''};
 const spent=list=>sum(list.filter(e=>!isIn(e)));
 const earned=list=>sum(list.filter(isIn));
 
@@ -635,10 +647,10 @@ function renderList(keepFocus){
       <select id="fy" data-title="扣款來源" class="sel${F.src!=='all'?' on':''}"><option value="all">扣款來源：全部</option>${S.jars.map(j=>`<option value="${j.id}"${F.src===j.id?' selected':''}>存錢罐：${esc(j.name)}</option>`).join('')}<option value="${NONE}"${F.src===NONE?' selected':''}>${NONE_LABEL}</option></select>
     </div>
     ${F.period==='custom'?`<div class="inline"><span class="small muted">從</span><input id="ffrom" class="search" type="date" value="${F.from}" style="width:auto"><span class="small muted">到</span><input id="fto" class="search" type="date" value="${F.to}" style="width:auto"></div>`:''}
-    <div class="card sumbar"><div><div class="label">篩選結果合計</div><div class="tiny faint">${rows.length} 筆${F.pick?'・點選項目來勾選':''}</div></div><div class="v num">${money(net(rows),true)}</div></div>
+    <div class="card sumbar"><div><div class="label">篩選結果合計</div><div class="tiny faint">${rows.length} 筆${leftOut(rows)?'・'+leftOut(rows):''}${F.pick?'・點選項目來勾選':''}</div></div><div class="v num">${money(net(rows),true)}</div></div>
     ${rows.length?Object.entries(groups).map(([m,es])=>`<div><div class="gh"><span>${m.slice(0,4)} 年 ${+m.slice(5)} 月</span><span class="num">${money(net(es),true)}</span></div><div class="card list">${es.map(e=>expRow(e,F.pick)).join('')}</div></div>`).join(''):'<div class="card empty">沒有符合條件的開銷</div>'}
   </div>
-  ${F.pick?`<div class="picktray"><div class="card sumbar"><div><div class="tiny muted">已勾選 ${selRows.length} 筆</div><div class="v num">${money(net(selRows),true)}</div></div><div class="inline"><button class="btn sm" data-act="pickall">全選這些</button><button class="btn sm" data-act="pickclear">清除</button></div></div>${selRows.length&&canEdit()?'<div class="row pbatch"><button class="btn sm grow" data-act="pickedit">批次修改</button><button class="btn sm grow" data-act="pickdel">刪除</button></div>':''}</div></div>`:''}`;
+  ${F.pick?`<div class="picktray"><div class="card sumbar"><div><div class="tiny muted">已勾選 ${selRows.length} 筆${selRows.some(e=>!counts(e))?'・含待繳／報銷／不記入':''}</div><div class="v num">${money(netAll(selRows),true)}</div></div><div class="inline"><button class="btn sm" data-act="pickall">全選這些</button><button class="btn sm" data-act="pickclear">清除</button></div></div>${selRows.length&&canEdit()?'<div class="row pbatch"><button class="btn sm grow" data-act="pickedit">批次修改</button><button class="btn sm grow" data-act="pickdel">刪除</button></div>':''}</div></div>`:''}`;
   const q=document.getElementById('q');
   q.oninput=()=>{F.q=q.value;renderList(true)};
   if(keepFocus){q.focus();q.setSelectionRange(q.value.length,q.value.length)}
@@ -997,7 +1009,7 @@ function moveForm(m,kind,jid){
       <div class="f"><label for="jn">說明</label><input id="jn" type="text" value="${esc(m.note)}" placeholder="${m.kind==='in'?'例如：媽媽匯入':'例如：領現金、數字對不上的調整'}"></div></div>
     <div class="hint">${m.kind==='in'?'存入：錢放進這個罐子。':'取出：錢從罐子拿走，但不算一筆開銷（例如領現金、修正餘額）。要記成開銷的話，請用「記一筆」並選從這個罐子扣。'}</div>
     ${isNew?'':'<div id="jdelwrap"><button class="btn danger" style="width:100%" id="jdel">刪除</button></div>'}</div>`,root=>{
-    root.querySelector('#jsave').onclick=()=>{const a=+root.querySelector('#ja').value;if(!a){toast('請輸入金額');return}
+    root.querySelector('#jsave').onclick=()=>{const a=roundAmt(root.querySelector('#ja').value);if(!(a>0)){toast('請輸入大於 0 的金額');return}
       if(isNew)m.at=Date.now();Object.assign(m,{amount:a,jar:root.querySelector('#jj').value,kind:root.querySelector('#jk').value,date:root.querySelector('#jd').value||TODAY,note:root.querySelector('#jn').value.trim()});
       B.putMove(clean(m)).catch(fail);if(isNew){S.moves.push(m);putSticky({date:m.date})}closeSheet();rerender();toast('已儲存')};
     const del=root.querySelector('#jdel');if(del)del.onclick=()=>{closeSheet();trashMoves([m])};
@@ -1018,8 +1030,8 @@ function xferForm(xid,fromJar){
     <div class="hint">互轉只是把錢從一個罐子搬到另一個，不算收入也不算支出，總額不變。</div>
     ${isNew?'':'<div id="xdelwrap"><button class="btn danger" style="width:100%" id="xdel">刪除這筆互轉</button></div>'}</div>`,root=>{
     const $=q=>root.querySelector(q);
-    $('#xsave').onclick=()=>{const a=+$('#xa').value,f=$('#xf').value,t=$('#xt').value;
-      if(!(a>0)){toast('請輸入金額');return} if(f===t){toast('「從」和「轉到」要選不同的存錢罐');return}
+    $('#xsave').onclick=()=>{const a=roundAmt($('#xa').value),f=$('#xf').value,t=$('#xt').value;
+      if(!(a>0)){toast('請輸入大於 0 的金額');return} if(f===t){toast('「從」和「轉到」要選不同的存錢罐');return}
       const id=xid||uid('x'),date=$('#xd').value||TODAY,note=$('#xn').value.trim();
       const o=out0||{id:uid('m'),at:Date.now()},i=in0||{id:uid('m'),at:Date.now()};
       if(isNew)putSticky({date});Object.assign(o,{xfer:id,kind:'out',jar:f,peer:t,amount:a,date,note});Object.assign(i,{xfer:id,kind:'in',jar:t,peer:f,amount:a,date,note});
@@ -1045,7 +1057,7 @@ function rbDone(e){
     <div class="fgroup"><div class="f"><label for="rbd">收到日期</label><input id="rbd" type="date" value="${TODAY}"></div>
       <div class="f col"><label>存到哪裡</label><div class="seg wrap" id="rbj">${[...jars.map(j=>[j.id,j.name]),['','不存進存錢罐']].map(([k,l])=>`<button type="button" data-v="${k}" aria-pressed="${jar===k}">${esc(l)}</button>`).join('')}</div></div></div></div>`,root=>{
     root.querySelectorAll('#rbj [data-v]').forEach(b=>b.onclick=()=>{jar=b.dataset.v;root.querySelectorAll('#rbj [data-v]').forEach(x=>x.setAttribute('aria-pressed',x===b))});
-    root.querySelector('#rbok').onclick=()=>{const a=+root.querySelector('#rba').value,d=root.querySelector('#rbd').value||TODAY;if(!a){toast('請輸入金額');return}
+    root.querySelector('#rbok').onclick=()=>{const a=roundAmt(root.querySelector('#rba').value),d=root.querySelector('#rbd').value||TODAY;if(!(a>0)){toast('請輸入大於 0 的金額');return}
       const before=clean(e.rb);let m=null;
       if(jar){m={id:uid('m'),jar,kind:'in',amount:a,date:d,note:`報銷收回：${title(e)}${e.rb.who?`（${e.rb.who}）`:''}`,rb:e.id,at:Date.now()};S.moves.push(m);B.putMove(clean(m)).catch(fail)}
       e.rb={...e.rb,done:d,got:a,...(m?{mv:m.id}:{})};B.putExpense(clean(e)).catch(fail);closeSheet();rerender();
@@ -1202,8 +1214,9 @@ function expenseForm(e,preset){
     drawRc();
     if($('#xok'))$('#xok').onclick=()=>{e.flag=null;$('#xflag').remove();toast('按儲存後就不會再提醒')};
     $('#xsave').onclick=()=>{
-      const a=$('#xa').value===''&&$('#xa').placeholder!==zeroText()?+$('#xa').placeholder:+$('#xa').value;
-      if(!a){toast('請輸入金額');return}
+      const a=roundAmt($('#xa').value===''&&$('#xa').placeholder!==zeroText()?$('#xa').placeholder:$('#xa').value);
+      if(!(a>0)){toast('請輸入大於 0 的金額');return}
+      if(!realDate($('#xd').value)){toast('請選日期');$('#xd').focus();return}
       sync();
       if(!orig)e.cycle=billCycle(e.asset,e.sub)||'once';
       Object.assign(e,{amount:a,note:$('#xno').value.trim(),name:$('#xn').value.trim()});
@@ -2030,7 +2043,7 @@ const csvDelim=t=>{const ls=t.split(/\r?\n/).filter(l=>l.trim()).slice(0,20),cnt
 const MON={jan:1,feb:2,mar:3,apr:4,may:5,jun:6,jul:7,aug:8,sep:9,oct:10,nov:11,dec:12};
 // order: 'dmy' (most of the world) or 'mdy' (US); only matters for dates like 03/04/2025
 function bankDate(v,order='dmy'){
-  const s=String(v||'').trim().replace(/^'/,''),y4=y=>+y<100?2000+ +y:+y,ok=(y,m,d)=>y>1990&&y<2100&&m>=1&&m<=12&&d>=1&&d<=31?`${y}-${pad(m)}-${pad(d)}`:null;let m;
+  const s=String(v||'').trim().replace(/^'/,''),y4=y=>+y<100?2000+ +y:+y,ok=(y,m,d)=>y>1990&&y<2100&&m>=1&&m<=12&&d>=1&&d<=new Date(y,m,0).getDate()?`${y}-${pad(m)}-${pad(d)}`:null;let m;
   if((m=s.match(/^(\d{4})\s*[-/.年]\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})(?!\d)/)))return ok(+m[1],+m[2],+m[3]);
   if((m=s.match(/^(\d{4})(\d{2})(\d{2})(?!\d{1,3}\b)/))||(m=s.match(/^(\d{4})(\d{2})(\d{2})\d{6}/)))return ok(+m[1],+m[2],+m[3]);
   if((m=s.match(/^(1\d\d)\s*[-/.年]\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})(?!\d)/)))return ok(+m[1]+1911,+m[2],+m[3]); // 民國年 113/12/01
@@ -2328,7 +2341,7 @@ function quickRecord(kind,id){
     const $=q=>root.querySelector(q);
     root.querySelectorAll('#qsrc [data-src]').forEach(b=>b.onclick=()=>{src=b.dataset.src;root.querySelectorAll('#qsrc [data-src]').forEach(x=>x.setAttribute('aria-pressed',x===b))});
     $('#qmore').onclick=()=>{closeSheet();ex?expenseForm(ex):expenseForm(null,{asset,sub,src})};
-    $('#qsave').onclick=()=>{const a=+$('#qa').value;if(!a){toast('請輸入金額');return}const date=$('#qd').value||TODAY;
+    $('#qsave').onclick=()=>{const a=roundAmt($('#qa').value);if(!(a>0)){toast('請輸入大於 0 的金額');return}const date=$('#qd').value||TODAY;
       if(ex){Object.assign(ex,{amount:a,date,status:'paid',due:'',src});B.putExpense(clean(ex)).catch(fail)}
       else{const e={id:uid('e'),name:'',asset,sub,date,amount:a,src,note:'',ps:'',pe:'',status:'paid',due:'',extra:{},cycle:bl.cycle,at:Date.now()};
         const step=CYC[bl.cycle]?.[1];if(last?.ps&&last?.pe&&step){e.ps=addDays(last.pe,1);e.pe=addDays(addMonths(e.ps,step),-1)}
