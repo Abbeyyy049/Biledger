@@ -16,6 +16,7 @@
 | `js/icons.js` | App 自己畫的圖示（117 個，類別和資產都可以換），不需要標示來源 |
 | `sw.js`、`manifest.webmanifest`、`icons/` | 加到 iPhone 主畫面、離線也能打開 |
 | `firestore.rules` | 資料庫安全規則（要貼到 Firebase 主控台） |
+| `tests/` | 自動測試（改版前先跑） |
 
 帳務資料**不在**這個 repository 裡，只存在 Firebase，而且只有登入的本人讀得到。
 
@@ -49,6 +50,22 @@ users/{uid}/...                        舊版資料，第一次登入新版時�
 
 權限：擁有者（全部）、可以記帳、可以留言、只能看。邀請要對方用同一個 Email 登入，而且 Email 要先驗證。
 `firestore.rules` 是安全規則，更新後要整段貼到 Firebase 主控台 → Firestore Database → 規則 → 發布。
+
+## 改版前先跑測試
+
+測試用假的帳本資料（`tests/fixtures/make-store.js`），不會碰到真的 Firebase。需要 Node.js 20 以上。
+
+```bash
+cd tests && npm install && npx playwright install chromium && npm test
+```
+
+涵蓋：金額加總和類別統計、存錢罐餘額（含報銷和不記入收支）、預算模型、銀行 CSV（含 31/02 這種假日期）、Excel 匯出再匯入一致、儲存失敗時的提示、跨午夜換日、可以縮放、載入失敗可以重試。
+
+安全規則和真正的 `js/backend.js` 用 Firebase 模擬器測（另外需要 Java）：
+
+```bash
+cd tests/emulator && npm install && npm test
+```
 
 ## 預算怎麼算（不用 AI）
 

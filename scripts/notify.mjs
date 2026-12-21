@@ -29,7 +29,7 @@ export async function run({ db, send, now = new Date(), FieldPath, FieldValue, l
       const live = snap => snap.docs.map(d => d.data()).filter(x => !x.deleted); // skip 最近刪除
       const role = l.data().members?.[u.id];
       const r = remindersFor({ cfg: cfg.data(), expenses: live(ex), moves: live(mv) }, date, p.types || {}, { role, budgetSent: p.budgetSent?.[l.id] });
-      const m = messageFor(l.data().name, r, cfg.data().currency);
+      const m = messageFor(l.data().name, r, cfg.data().currency, { hide: !!p.hideAmounts });
       if (m) messages.push({ ...m, lid: l.id, budgetKey: r.budget?.key });
     }
     const dead = new Set();

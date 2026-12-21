@@ -335,9 +335,9 @@ body.readonly .tabbar nav{grid-template-columns:repeat(4,1fr)}
 .f .fsel#cicon,.f .fsel#sicon{flex:1;justify-content:flex-end}
 
 /* ---------- every screen size: phones (small to Pro Max), foldables (folded & open), tablets, computers ---------- */
-/* keep text the same size when the phone turns sideways, and stop pinch / double-tap zoom */
+/* keep text the same size when the phone turns sideways; pinch zoom is allowed, double-tap zoom is not (it delays taps) */
 html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
-:where(*){touch-action:pan-x pan-y}
+:where(*){touch-action:manipulation}
 /* iPhone zooms into fields with text smaller than 16px and stays zoomed; use 16px on touch screens */
 @media (pointer:coarse){
   input,select,textarea,.search,.f input,.f select,.f textarea,.srow input[type=text]{font-size:16px}

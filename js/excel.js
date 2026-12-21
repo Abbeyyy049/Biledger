@@ -137,7 +137,7 @@ export async function exportWorkbook(X) {
   ex.forEach((e, i) => {
     const income = X.isIn(e), per = e.ps && e.pe ? `${e.ps.replace(/-/g, '/')} – ${e.pe.slice(5).replace('-', '/')}` : '';
     bodyRow(ws, first + i, DC, [utc(e.date), income ? '收入' : '支出', cName(e.sub), X.subName(e.sub), e.name || '', aName(e.asset), income ? +e.amount : null, income ? null : +e.amount,
-      jarName(e), e.rb ? (e.rb.done ? '已報銷' : '待收回報銷') : e.nc ? '不記入收支' : e.status === 'paid' ? '已付' : '待繳', e.note || '', ...(hasPeriod ? [per] : []), ...fields.map(f => e.extra?.[f] || ''), ...(hasRcpt ? [e.files?.length > 1 ? e.files.length + ' 個' : e.receipt ? '有' : ''] : [])], i, FMT);
+      jarName(e), e.rb ? (e.rb.done ? '已報銷' : e.rb.got ? '部分收回' : '待收回報銷') : e.nc ? '不記入收支' : e.status === 'paid' ? '已付' : '待繳', e.note || '', ...(hasPeriod ? [per] : []), ...fields.map(f => e.extra?.[f] || ''), ...(hasRcpt ? [e.files?.length > 1 ? e.files.length + ' 個' : e.receipt ? '有' : ''] : [])], i, FMT);
   });
   // totals count only 已付 rows (as paid() in the app); SUBTOTAL over OFFSET keeps them following the filter
   const exP = ex.filter(e => e.status === 'paid' && !e.rb && !e.nc);

@@ -108,7 +108,18 @@ export function remindersFor(ledger, today, types = { bills: true, jars: true },
 }
 
 // The notification for one ledger, or null when there is nothing to say.
-export function messageFor(ledgerName, r, currency) {
+// opts.hide (設定「通知不顯示金額」): the lock screen shows only what kind of reminder it is — no ledger name, bill names or amounts.
+export function messageFor(ledgerName, r, currency, opts = {}) {
+  if (opts.hide) {
+    const lines = [];
+    if (r.bills.length) lines.push(r.bills.some(b => b.days < 0) ? '有帳單要繳了' : '有帳單快到期');
+    if (r.jars.length) lines.push('有存錢罐餘額不足');
+    if (r.budget) lines.push(r.budget.level >= 100 ? '支出超出預算' : '預算快用完了');
+    if (r.log) lines.push('該記帳囉');
+    if (r.backup) lines.push('記得備份帳本');
+    if (!lines.length) return null;
+    return { title: '比記本提醒', body: lines.join('\n') + '\n打開 App 看詳細內容' };
+  }
   const sym = SYMBOL[currency] || '$', dp = ['TWD', 'JPY', 'KRW'].includes(currency) ? 0 : 2;
   const fmt = n => `${n < 0 ? '−' : ''}${sym}${Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: dp, maximumFractionDigits: dp })}`;
   const when = d => (d === 0 ? '今天' : d === 1 ? '明天' : d > 0 ? `${d} 天後` : `已過 ${-d} 天`);

@@ -1,0 +1,48 @@
+// Firestore rules (firestore.rules) against the emulator: who may write what, and the checks on records.
+import { initializeTestEnvironment, assertSucceeds, assertFails } from '@firebase/rules-unit-testing';
+const doc = (d, p) => d.doc(p), setDoc = (r, v) => r.set(v), deleteDoc = r => r.delete(), updateDoc = (r, v) => r.update(v), getDoc = r => r.get();
+import fs from 'fs'; import { createRequire } from 'module'; const require = createRequire(import.meta.url); const makeStore = require('../fixtures/make-store.js');
+const env = await initializeTestEnvironment({ projectId: 'demo-rules', firestore: { rules: fs.readFileSync(new URL('../../firestore.rules', import.meta.url), 'utf8'), host: '127.0.0.1', port: 8080 } });
+let pass = 0, fail = 0; const ok = async (name, p) => { try { await p; pass++; console.log('✓', name); } catch (e) { fail++; console.log('✗', name, e.message); } };
+await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await setDoc(doc(f, 'ledgers/L1'), { name: 'x', owner: 'own', members: { own: 'owner', ed: 'editor', cm: 'commenter', vw: 'viewer' }, invites: {}, names: {} });
+  await setDoc(doc(f, 'ledgers/L1/expenses/eold'), { id: 'eold', date: '', amount: 5, sub: 'food' }); });
+const DBS = {}; const db = u => (DBS[u] ??= env.authenticatedContext(u).firestore()), E = (u, id) => doc(db(u), `ledgers/L1/expenses/${id}`), M = (u, id) => doc(db(u), `ledgers/L1/moves/${id}`);
+const good = { id: 'e1', date: '2026-12-01', amount: 12.5, sub: 'food', asset: '', src: 'none', name: '', note: 'hi', status: 'paid', extra: {}, files: [{ k: 'e1', name: 'a.jpg', type: 'image/jpeg' }] };
+await ok('editor writes a normal expense', assertSucceeds(setDoc(E('ed', 'e1'), good)));
+await ok('owner writes a normal expense', assertSucceeds(setDoc(E('own', 'e2'), { ...good, id: 'e2' })));
+await ok('amount as text refused', assertFails(setDoc(E('ed', 'e3'), { ...good, id: 'e3', amount: '12' })));
+await ok('missing amount refused', assertFails(setDoc(E('ed', 'e3'), (({ amount, ...r }) => ({ ...r, id: 'e3' }))(good))));
+await ok('bad date refused', assertFails(setDoc(E('ed', 'e3'), { ...good, id: 'e3', date: 'x" onerror="1' })));
+await ok('long date refused', assertFails(setDoc(E('ed', 'e3'), { ...good, id: 'e3', date: '2026-12-01T00:00' })));
+await ok('date as number refused', assertFails(setDoc(E('ed', 'e3'), { ...good, id: 'e3', date: 20261201 })));
+await ok('id not matching doc refused', assertFails(setDoc(E('ed', 'e3'), { ...good, id: 'other' })));
+await ok('note over 5000 refused', assertFails(setDoc(E('ed', 'e3'), { ...good, id: 'e3', note: 'x'.repeat(5001) })));
+await ok('note of 5000 ok', assertSucceeds(setDoc(E('ed', 'e3'), { ...good, id: 'e3', note: 'x'.repeat(5000) })));
+await ok('name as object refused', assertFails(setDoc(E('ed', 'e4'), { ...good, id: 'e4', name: { a: 1 } })));
+await ok('soft delete (add deleted) ok', assertSucceeds(updateDoc(E('ed', 'e1'), { deleted: Date.now() })));
+await ok('old record with empty date can still be soft-deleted', assertSucceeds(updateDoc(E('ed', 'eold'), { deleted: 1 })));
+await ok('delete ok', assertSucceeds(deleteDoc(E('ed', 'e3'))));
+await ok('viewer cannot write', assertFails(setDoc(E('vw', 'e5'), { ...good, id: 'e5' })));
+await ok('commenter cannot write', assertFails(setDoc(E('cm', 'e5'), { ...good, id: 'e5' })));
+await ok('viewer cannot delete', assertFails(deleteDoc(E('vw', 'e2'))));
+await ok('outsider cannot read', assertFails(getDoc(E('zz', 'e2'))));
+await ok('viewer can read', assertSucceeds(getDoc(E('vw', 'e2'))));
+const mv = { id: 'm1', jar: 'j1', kind: 'in', amount: 100, date: '2026-12-01', note: '' };
+await ok('move ok', assertSucceeds(setDoc(M('ed', 'm1'), mv)));
+await ok('transfer pair ok', assertSucceeds(setDoc(M('ed', 'm2'), { ...mv, id: 'm2', kind: 'out', xfer: 'x1', peer: 'j2' })));
+await ok('move kind other refused', assertFails(setDoc(M('ed', 'm3'), { ...mv, id: 'm3', kind: 'adj' })));
+await ok('move amount text refused', assertFails(setDoc(M('ed', 'm3'), { ...mv, id: 'm3', amount: '1' })));
+await ok('editor config write still ok', assertSucceeds(setDoc(doc(db('ed'), 'ledgers/L1/meta/config'), { v: 4, cats: [] })));
+await ok('editor receipt write still ok', assertSucceeds(setDoc(doc(db('ed'), 'ledgers/L1/receipts/e1'), { name: 'a', type: 'image/jpeg', data: 'data:image/jpeg;base64,AAAA' })));
+await ok('editor icon write still ok', assertSucceeds(setDoc(doc(db('ed'), 'ledgers/L1/icons/i1'), { name: 'a', data: 'data:image/png;base64,AAAA' })));
+await ok('editor cannot write comments through the generic rule', assertFails(setDoc(doc(db('ed'), 'ledgers/L1/comments/c9'), { exp: 'e1', text: 'x', uid: 'own' })));
+await ok('commenter adds own comment', assertSucceeds(setDoc(doc(db('cm'), 'ledgers/L1/comments/c1'), { exp: 'e1', text: 'x', uid: 'cm', at: 1 })));
+await ok('owner restores someone else\'s comment', assertSucceeds(setDoc(doc(db('own'), 'ledgers/L1/comments/c2'), { exp: 'e1', text: 'y', uid: 'cm', at: 1 })));
+await ok('editor cannot add a comment as someone else', assertFails(setDoc(doc(db('ed'), 'ledgers/L1/comments/c3'), { exp: 'e1', text: 'y', uid: 'own', at: 1 })));
+await ok('comments still cannot be changed', assertFails(updateDoc(doc(db('own'), 'ledgers/L1/comments/c1'), { text: 'z' })));
+// every record in the test ledger (the shapes the app writes) must be accepted
+const S = makeStore().ledgers.L1; let n = 0, bad = [];
+for (const [k, list] of [['expenses', S.expenses], ['moves', S.moves]]) for (const r of Object.values(list || {})) { n++;
+  try { await assertSucceeds(setDoc(doc(db('ed'), `ledgers/L1/${k}/${r.id}`), r)); } catch (e) { bad.push(r.id); } }
+await ok(`all ${n} sample records accepted (refused: ${bad.join(',') || 'none'})`, bad.length ? Promise.reject(new Error(bad.join())) : Promise.resolve());
+await env.cleanup(); console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
