@@ -13,6 +13,16 @@ service cloud.firestore {
     function isMember(lid) { return signedIn() && roleIn(lid) != ''; }
     function canEdit(lid) { return signedIn() && roleIn(lid) in ['owner', 'editor']; }
     function canComment(lid) { return signedIn() && roleIn(lid) in ['owner', 'editor', 'commenter']; }
+    // A record (收支 / 存錢罐存入取出): its id matches the document, the amount is a number,
+    // the date is YYYY-MM-DD (or empty on some old records), and the text fields are strings of a sensible length.
+    function shortStr(d, k, n) { return !(k in d) || (d[k] is string && d[k].size() <= n); }
+    function okRecord(d, id) {
+      return d.id == id
+        && d.amount is number
+        && d.date is string && d.date.size() <= 10 && (d.date == '' || d.date.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}'))
+        && shortStr(d, 'name', 500) && shortStr(d, 'note', 5000)
+        && shortStr(d, 'sub', 100) && shortStr(d, 'asset', 100) && shortStr(d, 'src', 100) && shortStr(d, 'jar', 100);
+    }
 
     // Older accounts kept everything here; still readable by the owner so it can be moved into a ledger.
     match /users/{uid}/{document=**} {
@@ -56,14 +66,27 @@ service cloud.firestore {
       // Comments: anyone allowed to comment can add their own; only the writer or an editor removes them.
       match /comments/{cid} {
         allow read: if isMember(lid);
-        allow create: if canComment(lid) && request.resource.data.uid == me();
+        // the owner may also put back other people's comments when restoring a backup
+        allow create: if canComment(lid) && (request.resource.data.uid == me() || roleIn(lid) == 'owner');
         allow update: if false;
         allow delete: if signedIn() && (resource.data.uid == me() || canEdit(lid));
       }
-      // Everything else in a ledger (settings, records, jars, receipts, icons)
+      // Records are checked before they are written
+      match /expenses/{id} {
+        allow read: if isMember(lid);
+        allow create, update: if canEdit(lid) && okRecord(request.resource.data, id);
+        allow delete: if canEdit(lid);
+      }
+      match /moves/{id} {
+        allow read: if isMember(lid);
+        allow create, update: if canEdit(lid) && okRecord(request.resource.data, id)
+          && request.resource.data.kind in ['in', 'out'];
+        allow delete: if canEdit(lid);
+      }
+      // Everything else in a ledger (settings, receipts, icons)
       match /{col}/{doc} {
         allow read: if isMember(lid);
-        allow write: if col != 'comments' && canEdit(lid);
+        allow write: if !(col in ['comments', 'expenses', 'moves']) && canEdit(lid);
       }
     }
   }

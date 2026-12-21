@@ -270,19 +270,41 @@ export async function clearAll(keepSettings) {
   for (let i = 0; i < refs.length; i += 400) { const b = writeBatch(db); refs.slice(i, i + 400).forEach(r => b.delete(r)); await b.commit(); }
 }
 
-// Replace everything (used by Excel import). Receipts are kept.
-export async function replaceAll(cfg, expenses, moves) {
-  const ops = [];
-  for (const name of ['expenses', 'moves', 'comments']) {
-    const snap = await getDocs(col(name));
-    snap.forEach(d => ops.push(b => b.delete(d.ref)));
-  }
-  expenses.forEach(e => ops.push(b => b.set(doc(col('expenses'), e.id), e)));
-  moves.forEach(m => ops.push(b => b.set(doc(col('moves'), m.id), m)));
-  ops.push(b => b.set(cfgRef(), cfg));
-  for (let i = 0; i < ops.length; i += 400) {
-    const b = writeBatch(db);
-    ops.slice(i, i + 400).forEach(f => f(b));
+// every receipt of the open ledger (for the backup inside the Excel file)
+export async function allReceipts() { return (await getDocs(col('receipts'))).docs.map(d => ({ k: d.id, ...d.data() })); }
+
+// Replace the records (Excel import). The new records are written first and only then are the old ones
+// that are not in the file removed, so a dropped connection leaves extra records, never a half-empty ledger.
+// extra (from a full backup): trash/movesTrash (最近刪除), comments, icons, receipts.
+// Comments are removed unless extra.comments is given; icons and receipts are only added (old ones stay).
+export async function replaceAll(cfg, expenses, moves, extra = {}) {
+  const ids = async name => new Set((await getDocs(col(name))).docs.map(d => d.id));
+  const [oldE, oldM, oldC] = await Promise.all([ids('expenses'), ids('moves'), ids('comments')]);
+  const allE = [...expenses, ...(extra.trash || [])], allM = [...moves, ...(extra.movesTrash || [])], comments = extra.comments || [];
+  const ops = [[b => b.set(cfgRef(), cfg), 1]];
+  allE.forEach(e => ops.push([b => b.set(doc(col('expenses'), e.id), e), 1]));
+  allM.forEach(m => ops.push([b => b.set(doc(col('moves'), m.id), m), 1]));
+  (extra.icons || []).forEach(({ id, ...ic }) => ops.push([b => b.set(doc(col('icons'), id), ic), (ic.data?.length || 0) + 1]));
+  (extra.receipts || []).forEach(({ k, ...r }) => ops.push([b => b.set(doc(col('receipts'), k), r), (r.data?.length || 0) + 1]));
+  await commitAll(ops);
+  // comments cannot be changed once written, so only the missing ones are added; one that is refused
+  // (e.g. someone else's comment when you are not the owner) is skipped and counted
+  let commentsFailed = 0;
+  const add = comments.filter(c => !oldC.has(c.id)).map(({ id, ...c }) => [b => b.set(doc(col('comments'), id), c), 1]);
+  try { await commitAll(add); } catch (e) { for (const op of add) { try { await commitAll([op]); } catch (e2) { commentsFailed++; } } }
+  const keepE = new Set(allE.map(e => e.id)), keepM = new Set(allM.map(m => m.id)), keepC = new Set(comments.map(c => c.id));
+  const del = [];
+  oldE.forEach(id => { if (!keepE.has(id)) del.push([b => b.delete(doc(col('expenses'), id)), 1]); });
+  oldM.forEach(id => { if (!keepM.has(id)) del.push([b => b.delete(doc(col('moves'), id)), 1]); });
+  oldC.forEach(id => { if (!keepC.has(id)) del.push([b => b.delete(doc(col('comments'), id)), 1]); });
+  await commitAll(del);
+  return { commentsFailed };
+}
+// write in batches of at most 400 writes and about 8 MB (a batch is limited to 500 writes / 10 MB)
+async function commitAll(ops) {
+  for (let i = 0; i < ops.length;) {
+    const b = writeBatch(db); let n = 0, size = 0;
+    while (i < ops.length && n < 400 && (n === 0 || size + ops[i][1] < 8e6)) { ops[i][0](b); size += ops[i][1]; n++; i++; }
     await b.commit();
   }
 }

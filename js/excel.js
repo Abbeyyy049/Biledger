@@ -319,10 +319,20 @@ export async function exportWorkbook(X) {
   const gc = [{ h: '分頁', w: 24 }, { h: '內容' }]; headRow(ov, row, gc); ov.mergeCells(row, 2, row, 5); row++;
   guide.forEach(([a, b], k) => { bodyRow(ov, row, gc, [a, b], k, FMT); ov.mergeCells(row, 2, row, 5); ov.getCell(row, 1).font = font({ bold: true }); row++; });
 
-  /* hidden full backup, read back by import */
+  /* hidden full backup, read back by import: settings, records, 最近刪除, comments, icons and (if they fit) receipts */
   const bk = wb.addWorksheet(BACKUP, { state: 'veryHidden' });
-  const cfg = { v: S.v || 3 }; ['folders', 'assets', 'cats', 'methods', 'fields', 'jars', 'bills', 'buffer', 'currency', 'fyStart', 'budget'].forEach(k => cfg[k] = S[k]);
-  const json = JSON.stringify({ app: 'house-car-ledger', v: cfg.v, cfg, expenses: S.expenses, moves: S.moves });
+  const cfg = { v: S.v || 3 }; (X.CFG_KEYS || Object.keys(pick(S))).forEach(k => { if (S[k] !== undefined) cfg[k] = S[k]; });
+  const data = { app: 'house-car-ledger', v: cfg.v, cfg, expenses: S.expenses, moves: S.moves, trash: S.trash || [], movesTrash: S.movesTrash || [], comments: S.comments || [], icons: S.icons || [] };
+  // receipts of the records in this file; left out when together they are too big for a workbook
+  const keys = new Set([...data.expenses, ...data.trash].flatMap(e => e.files?.length ? e.files.map(f => f.k) : e.receipt ? [e.id] : []));
+  const info = X.backupInfo = { receipts: keys.size, omitted: false, mb: 0, why: '' };
+  if (keys.size) {
+    let rc = null; try { rc = (await X.receipts()).filter(r => keys.has(r.k)); } catch (e) { info.why = '讀不到收據（' + (e.code || e.message) + '）'; }
+    const size = rc ? rc.reduce((t, r) => t + (r.data?.length || 0), 0) : 0; info.mb = Math.round(size / 1e5) / 10;
+    if (rc && size <= RC_CAP) data.receipts = rc;
+    else { info.omitted = true; info.why ||= `收據共 ${info.mb} MB，太大放不進 Excel`; data.receiptsOmitted = { n: keys.size, why: info.why }; }
+  }
+  const json = JSON.stringify(data);
   for (let i = 0, k = 1; i < json.length; i += 30000, k++) bk.getCell(k, 1).value = json.slice(i, i + 30000);
   const buf = await wb.xlsx.writeBuffer();
   return new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
@@ -336,9 +346,9 @@ export async function parseWorkbook(file, X) {
   const bk = wb.getWorksheet(BACKUP);
   if (bk) {
     let s = ''; for (let k = 1; k <= bk.rowCount; k++) s += txt(bk.getCell(k, 1)) ? String(val(bk.getCell(k, 1))) : '';
-    const d = JSON.parse(s);
-    if (d.app !== 'house-car-ledger') throw new Error('不是 Biledger 匯出的備份');
-    return { cfg: { ...X.defaultConfig(), ...d.cfg }, expenses: d.expenses || [], moves: d.moves || [], backup: true };
+    let d; try { d = JSON.parse(s); } catch (e) { throw new Error('備份資料損壞，讀不出來'); }
+    if (!isObj(d) || d.app !== 'house-car-ledger') throw new Error('不是 Biledger 匯出的備份');
+    return checkBackup(d, X);
   }
 
   // No backup sheet: read the visible tables, matching names to the current setup.
@@ -410,7 +420,54 @@ export async function parseWorkbook(file, X) {
     }
   });
   expenses.forEach(e => { delete e._jar; delete e._in; });
-  return { cfg, expenses, moves, backup: false };
+  const seenE = new Set(), seenM = new Set(), [ex, b1] = sift(expenses, okExpense, seenE), [mv, b2] = sift(moves, okMove, seenM);
+  return { cfg, expenses: ex, moves: mv, skipped: b1 + b2, backup: false };
+}
+
+/* ---------- checking a backup before it is written: the file could have been edited, so every record is checked
+   and the ones that are not right are left out (and counted) instead of being written to the cloud ---------- */
+const RC_CAP = 30e6; // receipts above this (characters of base64) are left out of the workbook
+const ID_RE = /^[A-Za-z0-9_-]+$/;
+const IMG_RE = /^data:image\/(png|jpeg|webp|svg\+xml);base64,[A-Za-z0-9+/]+=*$/, PDF_RE = /^data:application\/pdf;base64,[A-Za-z0-9+/]+=*$/;
+const isObj = o => !!o && typeof o === 'object' && !Array.isArray(o);
+const okId = id => typeof id === 'string' && id.length <= 128 && ID_RE.test(id);
+const realDate = s => { if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false; const [y, m, d] = s.split('-').map(Number), t = new Date(Date.UTC(y, m - 1, d));
+  return t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d; };
+const strs = (o, ks, n = 20000) => ks.every(k => o[k] == null || (typeof o[k] === 'string' && o[k].length <= n));
+// amount must be a positive number (a number written as text is accepted and turned into a number)
+const posAmount = o => { const a = typeof o.amount === 'string' && o.amount.trim() ? Number(o.amount) : o.amount; if (typeof a !== 'number' || !Number.isFinite(a) || !(a > 0)) return false; o.amount = a; return true; };
+const okRecord = o => isObj(o) && okId(o.id) && realDate(o.date) && posAmount(o) && (o.deleted == null || typeof o.deleted === 'number')
+  && strs(o, ['name'], 500) && strs(o, ['note'], 5000) && strs(o, ['sub', 'asset', 'src', 'jar'], 100) // same limits as firestore.rules
+  && strs(o, ['status', 'due', 'ps', 'pe', 'kind', 'peer', 'xfer', 'imp', 'bankRef', 'orig', 'method', 'cycle']);
+const okExpense = e => okRecord(e) && (e.extra == null || isObj(e.extra)) && (e.files == null || (Array.isArray(e.files) && e.files.every(f => isObj(f) && okId(f.k))));
+const okMove = m => okRecord(m) && (m.kind === 'in' || m.kind === 'out');
+const okComment = c => isObj(c) && okId(c.id) && typeof c.exp === 'string' && typeof c.text === 'string' && c.text.length <= 20000 && strs(c, ['uid', 'name', 'email']) && (c.at == null || typeof c.at === 'number');
+const okIcon = i => isObj(i) && okId(i.id) && typeof i.data === 'string' && IMG_RE.test(i.data) && strs(i, ['name']);
+const okReceipt = r => isObj(r) && okId(r.k) && typeof r.data === 'string' && (IMG_RE.test(r.data) || PDF_RE.test(r.data)) && strs(r, ['name', 'type']);
+// keep the good ones, count the rest (an id seen before counts as bad too)
+function sift(list, ok, seen, key = 'id') {
+  const out = []; let bad = 0;
+  for (const x of Array.isArray(list) ? list : []) { if (ok(x) && !seen.has(x[key])) { seen.add(x[key]); out.push(x); } else bad++; }
+  return [out, bad];
+}
+function checkBackup(d, X) {
+  const def = X.defaultConfig(), c = isObj(d.cfg) ? d.cfg : {}, cfg = { ...def };
+  for (const [k, v] of Object.entries(c)) {
+    if (!(k in def) && !['v', 'lastBackup', 'bankRules', 'bankImports', 'defAsset'].includes(k)) continue;
+    const want = def[k];
+    if (Array.isArray(want) ? Array.isArray(v) : want === undefined || want === null ? true : typeof v === typeof want) cfg[k] = v;
+  }
+  ['folders', 'assets', 'cats', 'jars', 'bills'].forEach(k => { cfg[k] = (cfg[k] || []).filter(x => isObj(x) && okId(x.id)); });
+  cfg.cats.forEach(x => { x.subs = Array.isArray(x.subs) ? x.subs.filter(s => isObj(s) && okId(s.id)) : []; });
+  if (cfg.bankImports != null && !Array.isArray(cfg.bankImports)) delete cfg.bankImports;
+  if (cfg.bankRules != null && !isObj(cfg.bankRules)) delete cfg.bankRules;
+  if (cfg.defAsset != null && typeof cfg.defAsset !== 'string') delete cfg.defAsset;
+  const seenE = new Set(), seenM = new Set();
+  const [expenses, b1] = sift(d.expenses, e => okExpense(e) && !e.deleted, seenE), [trash, b2] = sift(d.trash, e => okExpense(e) && !!e.deleted, seenE);
+  const [moves, b3] = sift(d.moves, m => okMove(m) && !m.deleted, seenM), [movesTrash, b4] = sift(d.movesTrash, m => okMove(m) && !!m.deleted, seenM);
+  const [comments, b5] = sift(d.comments, okComment, new Set()), [icons, b6] = sift(d.icons, okIcon, new Set()), [receipts, b7] = sift(d.receipts, okReceipt, new Set(), 'k');
+  return { cfg, expenses, moves, trash, movesTrash, comments, icons, receipts, full: Array.isArray(d.comments), receiptsOmitted: d.receiptsOmitted || null,
+    skipped: b1 + b2 + b3 + b4, skippedOther: b5 + b6 + b7, backup: true };
 }
 
 function pick(S) { const c = {}; ['folders', 'assets', 'cats', 'methods', 'fields', 'jars', 'bills', 'buffer', 'currency', 'fyStart', 'budget'].forEach(k => c[k] = S[k]); return c; }

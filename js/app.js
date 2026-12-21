@@ -3,7 +3,7 @@ import { exportWorkbook, parseWorkbook, exportMonthReport } from './excel.js';
 import { GROUPS, svg as isvg, hasIcon } from './icons.js';
 import { initLock, showLock, lockCfg, lockOn, setPin, checkPin, setLockOpt, clearLock, bioAvailable, bioRegister, lockPad, lockKind } from './lock.js';
 initLock(()=>B.logout());
-const APP_VER='41'; // keep in step with the cache name in sw.js
+const APP_VER='42'; // keep in step with the cache name in sw.js
 
 const ICON = {
   gear:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
@@ -79,6 +79,10 @@ async function uploadFont(file){
   navigator.storage?.persist?.().catch(()=>{});
   CUSTOM_FONT=null;await loadCustomFont();
 }
+// pictures from the cloud (icons, receipts) are shown only when they are a plain base64 image; anything else could carry script
+const SAFE_IMG=/^data:image\/(png|jpeg|webp|svg\+xml);base64,[A-Za-z0-9+/]+=*$/,SAFE_PDF=/^data:application\/pdf;base64,[A-Za-z0-9+/]+=*$/,okImg=new Map();
+const safeImg=d=>{if(typeof d!=='string')return '';let ok=okImg.get(d);if(ok===undefined){ok=SAFE_IMG.test(d);if(okImg.size>500)okImg.clear();okImg.set(d,ok)}return ok?d:''};
+const safePdf=d=>typeof d==='string'&&SAFE_PDF.test(d)?d:'';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 // new ids: prefix + a random UUID (122 random bits), so ids made in the same millisecond (a big import) never collide.
 // Older ids (prefix + time + 4 random characters) are only ever compared as plain strings, so they keep working.
@@ -187,8 +191,8 @@ function templateConfig(kind,rg){
 // kind × country picker, used when a ledger is made and in 類別 → 套用範本
 function tplPickerHTML(st,copy){
   const kinds=[...KINDS,...(copy?[['copy','複製目前帳本']]:[])];
-  return `<div class="label">這本帳本是記什麼的</div><div class="seg wrap" data-tk>${kinds.map(([k,l])=>`<button type="button" data-k="${k}" aria-pressed="${st.kind===k}">${l}</button>`).join('')}</div>
-    <div class="fgroup" data-trw${st.kind==='copy'?' hidden':''}><div class="f"><label>在哪個國家</label><select data-tr data-title="在哪個國家">${Object.entries(REGIONS).map(([k,r])=>`<option value="${k}"${st.region===k?' selected':''}>${r.n}</option>`).join('')}</select></div></div>
+  return `<div class="label">這本帳本是記什麼的</div><div class="seg wrap" data-tk>${kinds.map(([k,l])=>`<button type="button" data-k="${esc(k)}" aria-pressed="${esc(st.kind===k)}">${l}</button>`).join('')}</div>
+    <div class="fgroup" data-trw${st.kind==='copy'?' hidden':''}><div class="f"><label>在哪個國家</label><select data-tr data-title="在哪個國家">${Object.entries(REGIONS).map(([k,r])=>`<option value="${esc(k)}"${st.region===k?' selected':''}>${r.n}</option>`).join('')}</select></div></div>
     <div class="hint" data-tp></div>`;
 }
 function tplPreview(st){
@@ -304,7 +308,7 @@ const catColor=id=>{const c=S.cats.find(x=>x.id===id);if(c?.color&&COLORS.includ
 const catDefault=id=>S.cats.find(x=>x.id===id)?.icon||CAT_DEF[id]||'tag';
 const subDefault=(id,sub)=>SUB_DEF[sub]||catDefault(id);
 function catKey(id,sub){const c=S.cats.find(x=>x.id===id),s=sub&&c?.subs.find(x=>x.id===sub);return s?.icon||(sub?subDefault(id,sub):catDefault(id))}
-const badge=(key,color,small)=>`<span class="cic${small?' s':''}" style="--k:var(--k-${color})">${iconHTML(key)}</span>`;
+const badge=(key,color,small)=>`<span class="cic${small?' s':''}" style="--k:var(--k-${esc(color)})">${iconHTML(key)}</span>`;
 // coloured category badge: the sub-category's icon, else the main category's
 const catIcon=(id,small,sub)=>badge(catKey(id,sub),catColor(id),small);
 const assetIcon=(kind,small)=>`<span class="cic${small?' s':''}" style="--k:var(--muted)">${iconHTML(kind)}</span>`;
@@ -318,7 +322,7 @@ function syncMyIcons(){if(!USER||!canEdit())return;const mine=new Set(MYICONS.ma
 // using one of my icons in this ledger: copy it in so the others in the ledger see it too
 function useIcon(k){if(!k?.startsWith('u:')||!canEdit())return;const id=k.slice(2);if((S.icons||[]).some(i=>i.id===id))return;
   const ic=MYICONS.find(i=>i.id===id);if(!ic)return;const {id:_,...data}=ic;S.icons=[...(S.icons||[]),ic];B.putIcon(id,data).catch(fail)}
-function iconHTML(k){if(k?.startsWith('u:')){const ic=allIcons().find(i=>i.id===k.slice(2));if(ic)return `<img src="${ic.data}" alt="" style="width:70%;height:70%;object-fit:contain">`;return isvg('other')}return isvg(hasIcon(k)?k:'other')}
+function iconHTML(k){if(k?.startsWith('u:')){const ic=allIcons().find(i=>i.id===k.slice(2));if(ic&&safeImg(ic.data))return `<img src="${esc(safeImg(ic.data))}" alt="" style="width:70%;height:70%;object-fit:contain">`;return isvg('other')}return isvg(hasIcon(k)?k:'other')}
 const assetShort=id=>{const a=assetOf(id);return a.nick&&PLACE.includes(a.kind)?a.nick:a.name};
 const jarOf=id=>S.jars.find(j=>j.id===id);
 // jar kinds: cash (default), credit card (balance below 0 = owed), investment (counts as available only if j.avail)
@@ -330,7 +334,7 @@ const jarAlerts=j=>jarAvail(j);
 function jarIcon(j,small){
   const t=jtype(j),c=j?.color||JTYPE[t][3],k=j?.icon||JTYPE[t][2];
   if(k.startsWith('t:')){const x=k.slice(2),n=[...x].reduce((a,ch)=>a+(/[\x00-\x7f]/.test(ch)?1:1.6),0);
-    return `<span class="cic tb${small?' s':''}${n>2.4?' l3':''}${n>3.4?' l4':''}" style="--k:var(--k-${c})">${esc(x)}</span>`}
+    return `<span class="cic tb${small?' s':''}${n>2.4?' l3':''}${n>3.4?' l4':''}" style="--k:var(--k-${esc(c)})">${esc(x)}</span>`}
   return badge(k,c,small);
 }
 const srcLabel=id=>id===NONE?NONE_LABEL:(jarOf(id)?.name||'已刪除的罐子');
@@ -534,31 +538,31 @@ const gearBtn=()=>`<button class="fsel sel lpill" data-act="ledgers" aria-label=
 // pages that share a tab: 收支 = 明細 + 圖表, 資金 = 預算 + 存錢罐
 const SUBNAV={list:[['list','明細'],['chart','圖表'],['report','月報']],budget:[['budget','預算'],['jar','存錢罐']]};
 const GROUP_OF={list:'list',chart:'list',report:'list',budget:'budget',jar:'budget'},LAST_SUB={list:'list',budget:'budget'};
-const subNav=()=>{const g=GROUP_OF[tab];return g?`<div class="seg subnav" role="tablist">${SUBNAV[g].map(([k,l])=>`<button data-tab="${k}" role="tab" aria-pressed="${tab===k}">${l}</button>`).join('')}</div>`:''};
+const subNav=()=>{const g=GROUP_OF[tab];return g?`<div class="seg subnav" role="tablist">${SUBNAV[g].map(([k,l])=>`<button data-tab="${esc(k)}" role="tab" aria-pressed="${esc(tab===k)}">${l}</button>`).join('')}</div>`:''};
 function assetOptions(sel,withAll){
   let h=withAll?`<option value="all"${sel==='all'?' selected':''}>全部資產</option>`:`<option value=""${!sel?' selected':''}>不指定資產</option>`;
   const groups=S.folders.map(f=>({f,as:S.assets.filter(a=>a.folder===f.id&&(withAll||!a.archived||a.id===sel))})).filter(g=>g.as.length);
   const label=a=>esc(a.name)+(a.nick&&PLACE.includes(a.kind)?'（'+esc(a.nick)+'）':'');
   groups.forEach(({f,as})=>{
-    if(!withAll){h+=`<optgroup label="${esc(f.name)}">`+as.map(a=>`<option value="${a.id}" data-kind="${a.kind}"${a.id===sel?' selected':''}>${label(a)}</option>`).join('')+`</optgroup>`;return}
+    if(!withAll){h+=`<optgroup label="${esc(f.name)}">`+as.map(a=>`<option value="${esc(a.id)}" data-kind="${esc(a.kind)}"${a.id===sel?' selected':''}>${label(a)}</option>`).join('')+`</optgroup>`;return}
     // filters: the group is selectable itself and its assets are indented under it (one group: just the assets)
     const sub=groups.length>1;
-    if(sub) h+=`<option value="f:${f.id}"${sel==='f:'+f.id?' selected':''}>${esc(f.name)}</option>`;
-    h+=as.map(a=>`<option value="${a.id}" data-kind="${a.kind}"${a.id===sel?' selected':''}>${sub?'　└ ':''}${label(a)}</option>`).join('');});
+    if(sub) h+=`<option value="f:${esc(f.id)}"${sel==='f:'+f.id?' selected':''}>${esc(f.name)}</option>`;
+    h+=as.map(a=>`<option value="${esc(a.id)}" data-kind="${esc(a.kind)}"${a.id===sel?' selected':''}>${sub?'　└ ':''}${label(a)}</option>`).join('');});
   if(withAll) h+=`<option value="none"${sel==='none'?' selected':''}>未指定資產</option>`;
   return h;
 }
 function subOptions(sel,withAll,kind){
   let h=withAll?`<option value="all"${sel==='all'?' selected':''}>全部類別</option>`:'';
   S.cats.filter(c=>!kind||(c.kind==='in')===(kind==='in')).forEach(c=>{
-    if(withAll){h+=`<option value="c:${c.id}" data-cat="${c.id}"${sel==='c:'+c.id?' selected':''}>${esc(c.name)}</option>`+c.subs.map(s=>`<option value="${s.id}" data-cat="${c.id}" data-sub="${s.id}"${s.id===sel?' selected':''}>　└ ${esc(s.name)}</option>`).join('');return}
-    if(c.subs.length) h+=`<optgroup label="${esc(c.name)}">`+c.subs.map(s=>`<option value="${s.id}" data-cat="${c.id}" data-sub="${s.id}"${s.id===sel?' selected':''}>${esc(s.name)}</option>`).join('')+`</optgroup>`;});
+    if(withAll){h+=`<option value="c:${esc(c.id)}" data-cat="${esc(c.id)}"${sel==='c:'+c.id?' selected':''}>${esc(c.name)}</option>`+c.subs.map(s=>`<option value="${esc(s.id)}" data-cat="${esc(c.id)}" data-sub="${esc(s.id)}"${s.id===sel?' selected':''}>　└ ${esc(s.name)}</option>`).join('');return}
+    if(c.subs.length) h+=`<optgroup label="${esc(c.name)}">`+c.subs.map(s=>`<option value="${esc(s.id)}" data-cat="${esc(c.id)}" data-sub="${esc(s.id)}"${s.id===sel?' selected':''}>${esc(s.name)}</option>`).join('')+`</optgroup>`;});
   return h;
 }
 const srcTag=e=>e.src===NONE?(isIn(e)?'':`<span class="src none">${NONE_LABEL}</span>`):`<span class="src">${ICON.jar}${esc(srcLabel(e.src))}</span>`;
 function expRow(e,pick){
   const a=assetOf(e.asset),on=F.sel.has(e.id),per=shortPeriod(e);
-  return `<button class="item" data-act="${pick?'toggle':'edit'}" data-id="${e.id}">
+  return `<button class="item" data-act="${esc(pick?'toggle':'edit')}" data-id="${esc(e.id)}">
     ${pick?`<span class="chk${on?' on':''}">${on?ICON.check:''}</span>`:catIcon(catOf(e.sub)?.id,false,e.sub)}
     <span class="grow"><span class="ell" style="display:block;font-weight:600">${esc(title(e))}${e.asset?`<span class="muted" style="font-weight:500">・${esc(assetShort(e.asset))}</span>`:''}</span>
       <span class="meta"><span class="tiny muted">${md(e.date)}${per?`・用 ${per}`:''}</span>
@@ -574,9 +578,9 @@ function jarCard(j,mini){
   const bal=jarBalance(j.id);
   const note=jarNote(j,bal);
   return `<section class="card jar ${mini?'mini':''} ${jarBad(j,bal)?'neg':''}">
-    <div class="row between"><span class="label jl">${jarIcon(j,true)}${esc(j.name)}・${JTYPE[jtype(j)][1]}</span><button class="btn sm ghost" data-act="openjar" data-id="${j.id}">明細 ›</button></div>
+    <div class="row between"><span class="label jl">${jarIcon(j,true)}${esc(j.name)}・${JTYPE[jtype(j)][1]}</span><button class="btn sm ghost" data-act="openjar" data-id="${esc(j.id)}">明細 ›</button></div>
     <div class="bal num">${money(bal)}</div><div class="note">${note}</div>
-    <div class="acts"><button class="btn primary sm" data-act="request" data-eo data-id="${j.id}">匯出明細</button><button class="btn sm" data-act="deposit" data-eo data-id="${j.id}">存入</button><button class="btn sm" data-act="adjust" data-eo data-id="${j.id}">取出</button>${S.jars.length>1?`<button class="btn sm" data-act="xfer" data-eo data-id="${j.id}">互轉</button>`:''}</div>
+    <div class="acts"><button class="btn primary sm" data-act="request" data-eo data-id="${esc(j.id)}">匯出明細</button><button class="btn sm" data-act="deposit" data-eo data-id="${esc(j.id)}">存入</button><button class="btn sm" data-act="adjust" data-eo data-id="${esc(j.id)}">取出</button>${S.jars.length>1?`<button class="btn sm" data-act="xfer" data-eo data-id="${esc(j.id)}">互轉</button>`:''}</div>
   </section>`;
 }
 
@@ -592,14 +596,14 @@ function renderHome(){
   const pinned=S.jars.filter(j=>j.pin);
   const upHtml=up.length?up.map(u=>{const n=diff(TODAY,u.date);
       const state=n<0?`<span class="pill neg">已過 ${-n} 天，還沒記</span>`:u.kind==='due'?`<span class="pill due">待繳</span>`:(u.bill.mode==='post'?'<span class="pill">後付・帳單快出來了</span>':'<span class="pill">預付</span>');
-      const quick=canEdit()&&n<=14?`<button class="btn sm quick" data-act="quick" data-k="${u.kind}" data-id="${u.kind==='due'?u.exp.id:u.bill.id}">${u.kind==='due'?'已繳':'記下'}</button>`:'';
-      return `<div class="uprow"><button class="item" data-act="${u.kind==='due'?'edit':'addfrom'}" data-id="${u.kind==='due'?u.exp.id:u.bill.id}">
+      const quick=canEdit()&&n<=14?`<button class="btn sm quick" data-act="quick" data-k="${esc(u.kind)}" data-id="${esc(u.kind==='due'?u.exp.id:u.bill.id)}">${u.kind==='due'?'已繳':'記下'}</button>`:'';
+      return `<div class="uprow"><button class="item" data-act="${esc(u.kind==='due'?'edit':'addfrom')}" data-id="${esc(u.kind==='due'?u.exp.id:u.bill.id)}">
         <span class="when"><b class="num">${md(u.date)}</b><span>${n===0?'今天':n>0?n+' 天後':'星期'+WEEK[parse(u.date).getDay()]}</span></span>
         <span class="grow"><span style="display:block;font-weight:600" class="ell">${esc(subName(u.sub))}${u.asset?`<span class="muted" style="font-weight:500">・${esc(assetShort(u.asset))}</span>`:''}</span><span class="meta">${state}</span></span>
         <span class="amt num muted">${u.kind==='due'?'':'約 '}${money(isInSub(u.sub)?u.amount:-u.amount,true)}</span></button>${quick}</div>`}).join(''):'<div class="empty">接下來 45 天沒有要繳的帳單</div>';
   const groups=S.folders.map(f=>({f,as:S.assets.filter(a=>a.folder===f.id&&!a.archived)})).filter(g=>g.as.length);
   const card=a=>{const es=paid().filter(e=>e.asset===a.id);const last=es.sort((x,z)=>x.date<z.date?1:-1)[0];
-    return `<button class="asset" data-act="assetlist" data-id="${a.id}"><span class="row"><span class="dot" style="width:30px;height:30px">${iconHTML(a.kind)}</span><span class="tiny muted ell grow">${esc(a.nick||'')}</span></span>
+    return `<button class="asset" data-act="assetlist" data-id="${esc(a.id)}"><span class="row"><span class="dot" style="width:30px;height:30px">${iconHTML(a.kind)}</span><span class="tiny muted ell grow">${esc(a.nick||'')}</span></span>
       <span class="nm">${esc(a.name)}</span><span class="v num">${money0(net(es.filter(e=>notBuy(e)&&inThisYear(e))))}</span><span class="tiny faint">${yearWord()}・${last?'最近 '+md(last.date)+' '+esc(subName(last.sub)):'還沒有紀錄'}</span></button>`};
   const folders=groups.length?groups.map(g=>`<div>${groups.length>1?`<div class="gh" style="padding-top:0"><span>${esc(g.f.name)}</span><span class="num">${money0(net(ops.filter(e=>inThisYear(e)&&g.as.some(a=>a.id===e.asset))))}／${yearWord()}</span></div>`:''}<div class="agrid">${g.as.map(card).join('')}</div></div>`).join('')
     :`<div class="card empty">還沒有資產。<br>房子、車子或任何想分開記帳的東西都可以設成資產，這是選填的。<br><button class="btn sm ghost" style="margin-top:8px" data-act="goassets" data-eo>新增資產</button></div>`;
@@ -636,17 +640,17 @@ function renderList(keepFocus){
   const rows=filtered();
   const groups={}; rows.forEach(e=>{(groups[e.date.slice(0,7)]??=[]).push(e)});
   const selRows=S.expenses.filter(e=>F.sel.has(e.id));
-  main.innerHTML=topbar('收支',`${rows.length} 筆`,`<button class="iconbtn" data-act="pickmode" aria-pressed="${F.pick}" aria-label="勾選計算" style="${F.pick?'background:var(--accent);color:var(--accent-ink);border-color:var(--accent)':''}">${ICON.pick}</button>${gearBtn()}`)+subNav()+`
+  main.innerHTML=topbar('收支',`${rows.length} 筆`,`<button class="iconbtn" data-act="pickmode" aria-pressed="${esc(F.pick)}" aria-label="勾選計算" style="${esc(F.pick?'background:var(--accent);color:var(--accent-ink);border-color:var(--accent)':'')}">${ICON.pick}</button>${gearBtn()}`)+subNav()+`
   <div class="stack">
     <input id="q" class="search" type="search" placeholder="搜尋名稱、備註、資產…" value="${esc(F.q)}">
     <div class="filters">
       <select id="fa" data-title="資產" class="sel${F.asset!=='all'?' on':''}">${assetOptions(F.asset,true)}</select>
       <select id="fc" data-title="類別" class="sel${F.cat!=='all'?' on':''}">${subOptions(F.cat,true)}</select>
-      <select id="fp" data-title="時間" class="sel${F.period!=='all'?' on':''}">${periods().map(([v,l])=>`<option value="${v}"${F.period===v?' selected':''}>${l}</option>`).join('')}</select>
+      <select id="fp" data-title="時間" class="sel${F.period!=='all'?' on':''}">${periods().map(([v,l])=>`<option value="${esc(v)}"${F.period===v?' selected':''}>${l}</option>`).join('')}</select>
       <select id="fw" data-title="收入或支出" class="sel${F.flow!=='all'?' on':''}"><option value="all">收入和支出</option><option value="out"${F.flow==='out'?' selected':''}>只看支出</option><option value="in"${F.flow==='in'?' selected':''}>只看收入</option></select>
-      <select id="fy" data-title="扣款來源" class="sel${F.src!=='all'?' on':''}"><option value="all">扣款來源：全部</option>${S.jars.map(j=>`<option value="${j.id}"${F.src===j.id?' selected':''}>存錢罐：${esc(j.name)}</option>`).join('')}<option value="${NONE}"${F.src===NONE?' selected':''}>${NONE_LABEL}</option></select>
+      <select id="fy" data-title="扣款來源" class="sel${F.src!=='all'?' on':''}"><option value="all">扣款來源：全部</option>${S.jars.map(j=>`<option value="${esc(j.id)}"${F.src===j.id?' selected':''}>存錢罐：${esc(j.name)}</option>`).join('')}<option value="${esc(NONE)}"${F.src===NONE?' selected':''}>${NONE_LABEL}</option></select>
     </div>
-    ${F.period==='custom'?`<div class="inline"><span class="small muted">從</span><input id="ffrom" class="search" type="date" value="${F.from}" style="width:auto"><span class="small muted">到</span><input id="fto" class="search" type="date" value="${F.to}" style="width:auto"></div>`:''}
+    ${F.period==='custom'?`<div class="inline"><span class="small muted">從</span><input id="ffrom" class="search" type="date" value="${esc(F.from)}" style="width:auto"><span class="small muted">到</span><input id="fto" class="search" type="date" value="${esc(F.to)}" style="width:auto"></div>`:''}
     <div class="card sumbar"><div><div class="label">篩選結果合計</div><div class="tiny faint">${rows.length} 筆${leftOut(rows)?'・'+leftOut(rows):''}${F.pick?'・點選項目來勾選':''}</div></div><div class="v num">${money(net(rows),true)}</div></div>
     ${rows.length?Object.entries(groups).map(([m,es])=>`<div><div class="gh"><span>${m.slice(0,4)} 年 ${+m.slice(5)} 月</span><span class="num">${money(net(es),true)}</span></div><div class="card list">${es.map(e=>expRow(e,F.pick)).join('')}</div></div>`).join(''):'<div class="card empty">沒有符合條件的開銷</div>'}
   </div>
@@ -688,7 +692,7 @@ function renderChart(){
   const choices=chartChoices(), picks=C.picks[C.by];
   // first visit to a mode: start with the two biggest in the chosen time range (big purchases left out)
   if(!picks.length){const from=C.range==='all'?'':addMonths(TODAY.slice(0,7)+'-01',-(C.range-1)),tot=c=>sum(pool.filter(e=>e.date>=from&&c.test(e)));choices.filter(c=>c.id!=='all'&&c.id!=='buy'&&c.cat!=='buy'&&!c.inc).map(c=>[c,tot(c)]).filter(x=>x[1]>0).sort((a,b)=>b[1]-a[1]).slice(0,2).forEach(([c])=>{picks.push(c.id);slotFor(c.id)})}
-  const chip=c=>{const on=picks.includes(c.id),k=C.slot[C.by+':'+c.id];return `<button class="chip" data-act="csub" data-id="${esc(c.id)}" aria-pressed="${on}" style="${on?`border-color:var(--s${k+1})`:''}">${on?`<i style="background:var(--s${k+1})"></i>`:(c.icon||'')}<span style="color:var(--ink)">${esc(c.name)}</span></button>`};
+  const chip=c=>{const on=picks.includes(c.id),k=C.slot[C.by+':'+c.id];return `<button class="chip" data-act="csub" data-id="${esc(c.id)}" aria-pressed="${esc(on)}" style="${esc(on?`border-color:var(--s${k+1})`:'')}">${on?`<i style="background:var(--s${k+1})"></i>`:(c.icon||'')}<span style="color:var(--ink)">${esc(c.name)}</span></button>`};
   const groups=[];choices.forEach(c=>{const g=groups.find(x=>x.name===c.group);if(g)g.items.push(c);else groups.push({name:c.group,items:[c]})});
   const chips=groups.map(g=>`<div class="stack" style="gap:6px">${g.name?`<div class="tiny muted" style="font-weight:600">${esc(g.name)}</div>`:''}<div class="chips">${g.items.map(chip).join('')}</div></div>`).join('');
   const series=picks.map(id=>choices.find(c=>c.id===id)).filter(Boolean).map(c=>({id:c.id,name:c.name,sg:c.inc?1:-1,color:`var(--s${C.slot[C.by+':'+c.id]+1})`,m:monthly(pool.filter(c.test),C.mode)}));
@@ -697,24 +701,24 @@ function renderChart(){
   while(months.length>2&&series.every(s=>!(s.m[months.at(-1)]>0)))months.pop();
   series.forEach(s=>{s.v=months.map(k=>s.m[k]||0);s.total=s.v.reduce((a,b)=>a+b,0);s.avg=s.total/months.length;s.max=Math.max(0,...s.v);s.maxAt=months[s.v.indexOf(s.max)]});
   const filterSel=C.by==='asset'?`<select id="ccat" data-title="只看這個類別" class="sel${C.cat!=='all'?' on':''}">${subOptions(C.cat,true)}</select>`:`<select id="ca" data-title="只看這個資產" class="sel${C.asset!=='all'?' on':''}">${assetOptions(C.asset,true)}</select>`;
-  const pickedChips=series.map(x=>`<button class="chip" data-act="csub" data-id="${esc(x.id)}" aria-label="移除 ${esc(x.name)}" style="border-color:${x.color}"><i style="background:${x.color}"></i><span style="color:var(--ink)">${esc(x.name)}</span><span class="faint" aria-hidden="true">×</span></button>`).join('');
+  const pickedChips=series.map(x=>`<button class="chip" data-act="csub" data-id="${esc(x.id)}" aria-label="移除 ${esc(x.name)}" style="border-color:${esc(x.color)}"><i style="background:${esc(x.color)}"></i><span style="color:var(--ink)">${esc(x.name)}</span><span class="faint" aria-hidden="true">×</span></button>`).join('');
   main.innerHTML=topbar('收支','每月金額比較',gearBtn())+subNav()+`
   <div class="stack">
     <div class="filters">
-      <select id="cby" data-title="比較什麼" class="sel on">${[['sub','比較小類'],['cat','比較大類'],['asset','比較資產']].map(([v,l])=>`<option value="${v}"${C.by===v?' selected':''}>${l}</option>`).join('')}</select>
+      <select id="cby" data-title="比較什麼" class="sel on">${[['sub','比較小類'],['cat','比較大類'],['asset','比較資產']].map(([v,l])=>`<option value="${esc(v)}"${C.by===v?' selected':''}>${l}</option>`).join('')}</select>
       ${filterSel}
-      <select id="cmode" data-title="怎麼算月份" class="sel">${[['service','按使用期間'],['paid','按付款日']].map(([v,l])=>`<option value="${v}"${C.mode===v?' selected':''}>${l}</option>`).join('')}</select>
-      <select id="crange" data-title="時間範圍" class="sel">${[['12','近 12 個月'],['24','近 24 個月'],['all','全部']].map(([v,l])=>`<option value="${v}"${String(C.range)===v?' selected':''}>${l}</option>`).join('')}</select>
+      <select id="cmode" data-title="怎麼算月份" class="sel">${[['service','按使用期間'],['paid','按付款日']].map(([v,l])=>`<option value="${esc(v)}"${C.mode===v?' selected':''}>${l}</option>`).join('')}</select>
+      <select id="crange" data-title="時間範圍" class="sel">${[['12','近 12 個月'],['24','近 24 個月'],['all','全部']].map(([v,l])=>`<option value="${esc(v)}"${String(C.range)===v?' selected':''}>${l}</option>`).join('')}</select>
     </div>
     <div class="filters" style="padding-top:0;flex-wrap:wrap">${pickedChips}<button class="chip addchip" data-act="cpick">＋ 選擇項目</button></div>
     ${series.length?`<div class="card pad stack" style="gap:6px">
       <div class="chartwrap" id="cw"></div>
       <div class="tiny faint">${C.mode==='service'?'按使用期間：帳單金額平均分到它涵蓋的月份':'按付款日：金額算在付款的月份'}・圖上是金額大小</div>
     </div>
-    <div class="stats">${series.map(s=>`<div class="card tile"><div class="row"><i style="width:10px;height:10px;border-radius:50%;background:${s.color};display:inline-block;flex:none"></i><span class="label ell">${esc(s.name)}</span></div><div class="v num">${money(s.sg*s.total)}</div><div class="tiny muted">月平均 <span class="num">${money(s.sg*s.avg)}</span>・最多在 <span class="num">${s.max&&s.maxAt?+s.maxAt.slice(5)+'月':'—'}</span></div></div>`).join('')}</div>
+    <div class="stats">${series.map(s=>`<div class="card tile"><div class="row"><i style="width:10px;height:10px;border-radius:50%;background:${esc(s.color)};display:inline-block;flex:none"></i><span class="label ell">${esc(s.name)}</span></div><div class="v num">${money(s.sg*s.total)}</div><div class="tiny muted">月平均 <span class="num">${money(s.sg*s.avg)}</span>・最多在 <span class="num">${s.max&&s.maxAt?+s.maxAt.slice(5)+'月':'—'}</span></div></div>`).join('')}</div>
     <div class="card scrollx"><table class="tbl num"><thead><tr><th>月份</th>${series.map(s=>`<th>${esc(s.name)}</th>`).join('')}</tr></thead><tbody>
       ${months.map((k,i)=>({k,i})).reverse().map(({k,i})=>`<tr><td>${k.replace('-','/')}</td>${series.map(s=>{const v=s.v[i],p=i?s.v[i-1]:null;const dlt=p!=null&&p>0&&v>0?(v-p)/p*100:null;
-        return `<td>${v?money(s.sg*v):'<span class="faint">—</span>'}${dlt!=null&&Math.abs(dlt)>=1?` <span class="${dlt>0?'up':'down'}">${dlt>0?'▲':'▼'}${Math.abs(dlt).toFixed(0)}%</span>`:''}</td>`}).join('')}</tr>`).join('')}
+        return `<td>${v?money(s.sg*v):'<span class="faint">—</span>'}${dlt!=null&&Math.abs(dlt)>=1?` <span class="${esc(dlt>0?'up':'down')}">${dlt>0?'▲':'▼'}${Math.abs(dlt).toFixed(0)}%</span>`:''}</td>`}).join('')}</tr>`).join('')}
     </tbody></table></div>`:'<div class="card empty">按「＋ 選擇項目」挑要比較的類別或資產</div>'}
   </div>`;
   const ca=document.getElementById('ca');if(ca)ca.onchange=ev=>{C.asset=ev.target.value;renderChart()};
@@ -741,18 +745,18 @@ function drawChart(el,months,series){
   const W=Math.max(300,el.clientWidth),H=Math.round(Math.min(300,Math.max(210,W*.42))),L=52,R=10,T=10,B=26;
   const max=niceMax(Math.max(...series.flatMap(s=>s.v)));
   const x=i=>L+(months.length<2?0:i*(W-L-R)/(months.length-1)), y=v=>T+(H-T-B)*(1-v/max);
-  let g='';for(let i=0;i<=4;i++){const v=max*i/4;g+=`<line x1="${L}" x2="${W-R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)" stroke-width="1"/><text x="${L-8}" y="${y(v)+4}" text-anchor="end" font-size="11" fill="var(--faint)">${v>=1000?(v/1000).toFixed(v%1000?1:0)+'k':Math.round(v)}</text>`}
+  let g='';for(let i=0;i<=4;i++){const v=max*i/4;g+=`<line x1="${esc(L)}" x2="${esc(W-R)}" y1="${esc(y(v))}" y2="${esc(y(v))}" stroke="var(--line)" stroke-width="1"/><text x="${esc(L-8)}" y="${esc(y(v)+4)}" text-anchor="end" font-size="11" fill="var(--faint)">${v>=1000?(v/1000).toFixed(v%1000?1:0)+'k':Math.round(v)}</text>`}
   const step=Math.ceil(months.length/(W<500?6:12));
-  months.forEach((k,i)=>{if(i%step===0) g+=`<text x="${x(i)}" y="${H-6}" text-anchor="middle" font-size="11" fill="var(--faint)">${k.slice(5)==='01'||i===0?k.slice(2,4)+'/':''}${+k.slice(5)}</text>`});
+  months.forEach((k,i)=>{if(i%step===0) g+=`<text x="${esc(x(i))}" y="${esc(H-6)}" text-anchor="middle" font-size="11" fill="var(--faint)">${k.slice(5)==='01'||i===0?k.slice(2,4)+'/':''}${+k.slice(5)}</text>`});
   const lines=series.map(s=>{const pts=s.v.map((v,i)=>x(i).toFixed(1)+','+y(v).toFixed(1));const li=s.v.length-1;
-    return `<polyline fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" points="${pts.join(' ')}"/>`+
-      s.v.map((v,i)=>v>0&&months.length<=24?`<circle cx="${x(i)}" cy="${y(v)}" r="${i===li?4:2.5}" fill="${s.color}" stroke="var(--surface)" stroke-width="2"/>`:'').join('')}).join('');
-  el.innerHTML=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="每月金額折線圖">${g}${lines}<line id="xh" x1="0" x2="0" y1="${T}" y2="${H-B}" stroke="var(--muted)" stroke-dasharray="3 3" visibility="hidden"/><rect x="${L}" y="0" width="${W-L-R}" height="${H}" fill="transparent"/></svg><div class="tip" hidden></div>`;
+    return `<polyline fill="none" stroke="${esc(s.color)}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" points="${esc(pts.join(' '))}"/>`+
+      s.v.map((v,i)=>v>0&&months.length<=24?`<circle cx="${esc(x(i))}" cy="${esc(y(v))}" r="${esc(i===li?4:2.5)}" fill="${esc(s.color)}" stroke="var(--surface)" stroke-width="2"/>`:'').join('')}).join('');
+  el.innerHTML=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="每月金額折線圖">${g}${lines}<line id="xh" x1="0" x2="0" y1="${esc(T)}" y2="${esc(H-B)}" stroke="var(--muted)" stroke-dasharray="3 3" visibility="hidden"/><rect x="${esc(L)}" y="0" width="${esc(W-L-R)}" height="${esc(H)}" fill="transparent"/></svg><div class="tip" hidden></div>`;
   const svg=el.querySelector('svg'),tip=el.querySelector('.tip'),xh=el.querySelector('#xh');
   const move=ev=>{const r=svg.getBoundingClientRect(),px=(ev.clientX-r.left)*W/r.width;
     const i=Math.max(0,Math.min(months.length-1,Math.round((px-L)/((W-L-R)/Math.max(1,months.length-1)))));
     xh.setAttribute('x1',x(i));xh.setAttribute('x2',x(i));xh.setAttribute('visibility','visible');
-    tip.hidden=false;tip.innerHTML=`<div style="font-weight:700;margin-bottom:4px">${months[i].replace('-',' 年 ')} 月</div>`+series.map(s=>`<div class="r"><span><i style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${s.color};margin-right:6px"></i>${esc(s.name)}</span><b class="num">${money(s.v[i])}</b></div>`).join('');
+    tip.hidden=false;tip.innerHTML=`<div style="font-weight:700;margin-bottom:4px">${months[i].replace('-',' 年 ')} 月</div>`+series.map(s=>`<div class="r"><span><i style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${esc(s.color)};margin-right:6px"></i>${esc(s.name)}</span><b class="num">${money(s.v[i])}</b></div>`).join('');
     const sx=x(i)*r.width/W;tip.style.left=Math.min(r.width-tip.offsetWidth,Math.max(0,sx+12>r.width-tip.offsetWidth?sx-tip.offsetWidth-12:sx+12))+'px';tip.style.top='8px'};
   svg.addEventListener('pointermove',move);svg.addEventListener('pointerdown',move);
   svg.addEventListener('pointerleave',()=>{tip.hidden=true;xh.setAttribute('visibility','hidden')});
@@ -806,14 +810,14 @@ function renderReport(){
       </div>
       <div class="card pad small"><b>${esc(R.ytdLabel)}</b><div class="row between" style="margin-top:4px"><span>收入 <span class="num pos">${money0(R.ytd.income)}</span></span><span>支出 <span class="num">${money0(-R.ytd.spend)}</span></span><span>淨額 <b class="num">${money0(R.ytd.net)}</b></span></div></div>
       ${R.jars.length?`<section class="card"><div class="pad" style="padding-bottom:4px"><h2 class="h2">帳戶</h2><div class="tiny muted">期末餘額應該和銀行對帳單一致</div></div><div class="scrollx"><table class="tbl num"><thead><tr><th>帳戶</th><th>期初</th><th>存入</th><th>扣除</th><th>期末</th></tr></thead><tbody>
-        ${R.jars.map(j=>`<tr><td>${esc(j.name)}</td><td>${money0(j.open)}</td><td class="pos">${j.inn?'+'+money0(j.inn):'—'}</td><td>${j.out?money0(-j.out):'—'}</td><td class="${j.close<0?'negc':''}"><b>${money0(j.close)}</b></td></tr>`).join('')}</tbody></table></div></section>`:''}
+        ${R.jars.map(j=>`<tr><td>${esc(j.name)}</td><td>${money0(j.open)}</td><td class="pos">${j.inn?'+'+money0(j.inn):'—'}</td><td>${j.out?money0(-j.out):'—'}</td><td class="${esc(j.close<0?'negc':'')}"><b>${money0(j.close)}</b></td></tr>`).join('')}</tbody></table></div></section>`:''}
       <section class="card pad stack" style="gap:10px"><div class="row between"><h2 class="h2">支出</h2><b class="num">${money(-c.spend)}</b></div>${catBlock(R.spendCats,c.spend,false)||'<div class="empty">這個月沒有支出</div>'}</section>
       ${R.incomeCats.length?`<section class="card pad stack" style="gap:10px"><div class="row between"><h2 class="h2">收入</h2><b class="num pos">${money(c.income,true)}</b></div>${catBlock(R.incomeCats,c.income,true)}</section>`:''}
     </div><div class="stack">
       ${R.assets.length?`<section class="card"><div class="pad" style="padding-bottom:4px"><h2 class="h2">依資產</h2></div><div class="scrollx"><table class="tbl num"><thead><tr><th>資產</th><th>收入</th><th>支出</th><th>淨額</th></tr></thead><tbody>
         ${R.assets.map(a=>`<tr><td>${a.group&&S.folders.length>1?`<span class="tiny faint">${esc(a.group)}・</span>`:''}${esc(a.name)}</td><td class="pos">${a.income?money0(a.income):'—'}</td><td>${a.spend?money0(-a.spend):'—'}</td><td><b>${money0(a.net)}</b></td></tr>`).join('')}</tbody></table></div></section>`:''}
       ${R.due.length||R.next.length?`<section class="card"><div class="pad" style="padding-bottom:4px"><h2 class="h2">待繳和下個月預計</h2></div><div class="list">
-        ${R.due.map(e=>`<button class="item" data-act="edit" data-id="${e.id}"><span class="when"><b class="num">${md(e.due||e.date)}</b><span>待繳</span></span><span class="grow ell">${esc(withAsset(title(e),e.asset))}</span><span class="amt num">${money(-e.amount)}</span></button>`).join('')}
+        ${R.due.map(e=>`<button class="item" data-act="edit" data-id="${esc(e.id)}"><span class="when"><b class="num">${md(e.due||e.date)}</b><span>待繳</span></span><span class="grow ell">${esc(withAsset(title(e),e.asset))}</span><span class="amt num">${money(-e.amount)}</span></button>`).join('')}
         ${R.next.map(o=>`<div class="item"><span class="when"><b class="num">${md(o.date)}</b><span>預計</span></span><span class="grow ell">${esc(withAsset(subName(o.b.sub),o.b.asset))}</span><span class="amt num muted">約 ${money(o.inc?o.amount:-o.amount,o.inc)}</span></div>`).join('')}</div></section>`:''}
       <section class="card pad stack" style="gap:8px"><b>輸出</b>
         <label class="row small" style="gap:8px"><input type="checkbox" id="rpph" ${RP.photos?'checked':''}> Excel 附上收據照片</label>
@@ -844,6 +848,7 @@ async function exportReport(){
       for(const e of R.rows)for(const it of rcList(e)){
         const r=await B.getReceipt(it.k).catch(()=>null);if(!r)continue;
         if(r.type==='application/pdf'){photos.push({e,pdf:r.name});continue}
+        if(!safeImg(r.data))continue;
         const size=await new Promise(ok=>{const im=new Image();im.onload=()=>ok({w:im.naturalWidth,h:im.naturalHeight});im.onerror=()=>ok({w:800,h:600});im.src=r.data});
         photos.push({e,data:r.data,...size});
       }
@@ -863,7 +868,7 @@ function renderBudget(){
   const pct=m.budget>0?Math.min(100,m.actual/m.budget*100):0;
   const tile=(label,v,note,cls='')=>`<div class="card tile"><div class="label">${label}</div><div class="v num ${cls}">${v}</div>${note?`<div class="tiny faint">${note}</div>`:''}</div>`;
   const every=SAVE_EVERY[B.every||'month'][0].replace('自訂天數',`每 ${+B.days||30} 天`);
-  const billRows=m.items.map(i=>`<button class="item" data-act="${ed?'editbill':''}" data-id="${i.b.id}">${catIcon(catOf(i.b.sub)?.id,false,i.b.sub)}
+  const billRows=m.items.map(i=>`<button class="item" data-act="${esc(ed?'editbill':'')}" data-id="${esc(i.b.id)}">${catIcon(catOf(i.b.sub)?.id,false,i.b.sub)}
       <span class="grow"><span class="ell" style="display:block;font-weight:600">${esc(withAsset(subName(i.b.sub),i.b.asset))}</span>
         <span class="tiny muted">${CYC[i.b.cycle][0]}・${esc(fcShort(i.f))}</span>
         <span class="meta">${i.actual?`<span class="pill acc">實際 ${money0(i.actual)}</span>`:''}${i.occ.length?`<span class="pill">預估 ${i.occ.length} 次 ${money0(i.remaining)}</span>`:''}${i.f.method==='none'?'<span class="pill neg">需要設定</span>':''}</span></span>
@@ -891,9 +896,9 @@ function renderBudget(){
     <section class="card pad stack" style="gap:10px">
       <div class="row between"><h2 class="h2">存錢計畫</h2><span class="tiny muted">未來 12 個月</span></div>
       ${ed?`<div class="filters" style="flex-wrap:wrap">
-        <select data-edit="bjar" data-title="帳單帳戶" class="sel${sp.jid?' on':''}"><option value="">不指定帳戶</option>${S.jars.map(j=>`<option value="${j.id}"${B.jar===j.id?' selected':''}>帳單帳戶：${esc(j.name)}</option>`).join('')}</select>
-        <select data-edit="bevery" data-title="多久存一次" class="sel on">${Object.entries(SAVE_EVERY).map(([k,[l]])=>`<option value="${k}"${(B.every||'month')===k?' selected':''}>${l}</option>`).join('')}</select>
-        ${B.every==='days'?`<span class="inline small">每 <input type="number" class="search num" data-edit="bdays" value="${+B.days||30}" style="width:70px;padding:6px 8px" aria-label="天數"> 天</span>`:''}</div>`:''}
+        <select data-edit="bjar" data-title="帳單帳戶" class="sel${sp.jid?' on':''}"><option value="">不指定帳戶</option>${S.jars.map(j=>`<option value="${esc(j.id)}"${B.jar===j.id?' selected':''}>帳單帳戶：${esc(j.name)}</option>`).join('')}</select>
+        <select data-edit="bevery" data-title="多久存一次" class="sel on">${Object.entries(SAVE_EVERY).map(([k,[l]])=>`<option value="${esc(k)}"${(B.every||'month')===k?' selected':''}>${l}</option>`).join('')}</select>
+        ${B.every==='days'?`<span class="inline small">每 <input type="number" class="search num" data-edit="bdays" value="${esc(+B.days||30)}" style="width:70px;padding:6px 8px" aria-label="天數"> 天</span>`:''}</div>`:''}
       <div><div class="label">建議${every}存入</div><div class="num" style="font-size:30px;font-weight:700">${money(sp.per)}</div>
         <div class="tiny muted">共 ${sp.K} 期・平均每期 ${money(sp.avg)}</div></div>
       ${sp.tight?`<div class="proto">比平均多存，是因為到 <b>${slash(sp.tight.date)}</b> 前要付 ${money0(sp.tight.cum)} 的帳單（最大的一筆是 ${slash(sp.tight.big.date)} ${esc(withAsset(subName(sp.tight.big.b.sub),sp.tight.big.b.asset))} 約 ${money0(sp.tight.big.amount)}），那之前只能存 ${sp.tight.k} 期。只存平均值的話，到時帳戶會不夠付。</div>`:''}
@@ -903,17 +908,17 @@ function renderBudget(){
         <div class="f"><label>還需要存</label><span class="num" style="margin-left:auto;font-weight:700">${money(sp.toSave)}</span></div>
         <div class="f"><label>本年度已存入</label><span class="num" style="margin-left:auto">${sp.jid?money(sp.saved):'—'}</span></div>
         <div class="f"><label>最低餘額</label><span class="num ${sp.low&&sp.low.bal<0?'negc':''}" style="margin-left:auto">${sp.low?`${money(sp.low.bal)}（${+sp.low.m.slice(5)} 月）`:'—'}</span></div></div>
-      ${sp.jid&&ed?`<button class="btn primary" data-act="budgetin" data-id="${sp.jid}">記一筆存入 ${money(sp.per)}</button>`:''}
+      ${sp.jid&&ed?`<button class="btn primary" data-act="budgetin" data-id="${esc(sp.jid)}">記一筆存入 ${money(sp.per)}</button>`:''}
       ${sp.jid?'':'<div class="hint">選一個存錢罐當「帳單帳戶」，就會算出目前餘額、已存入，以及每個月底的預估餘額。</div>'}
       <div class="scrollx"><table class="tbl num"><thead><tr><th>月份</th><th>帳單</th><th>存入</th><th>月底餘額</th></tr></thead><tbody>
-        ${sp.months.map(x=>`<tr><td>${x.m.replace('-','/')}</td><td title="${esc(x.bills.map(e=>withAsset(subName(e.b.sub),e.b.asset)).join('、'))}">${x.out?money(-x.out):'<span class="faint">—</span>'}</td><td>${x.inn?money(x.inn,true):'<span class="faint">—</span>'}</td><td class="${x.bal<0?'negc':''}">${money(x.bal)}</td></tr>`).join('')}
+        ${sp.months.map(x=>`<tr><td>${x.m.replace('-','/')}</td><td title="${esc(x.bills.map(e=>withAsset(subName(e.b.sub),e.b.asset)).join('、'))}">${x.out?money(-x.out):'<span class="faint">—</span>'}</td><td>${x.inn?money(x.inn,true):'<span class="faint">—</span>'}</td><td class="${esc(x.bal<0?'negc':'')}">${money(x.bal)}</td></tr>`).join('')}
       </tbody></table></div>
       <div class="hint">建議金額是「讓每一筆帳單到期時，帳戶都夠付」的最小固定金額，和「平均每期」取比較大的那個。帳單金額已加上 ${(m.buf*100).toFixed(0)}% 緩衝。</div>
     </section>
     ${ed?`<section class="card pad stack" style="gap:8px"><b>預算設定</b>
       <div class="fgroup">
-        <div class="f"><label for="bbuf">緩衝比例</label><span class="inline" style="margin-left:auto"><input id="bbuf" type="number" inputmode="decimal" data-edit="bbuf" value="${B.buffer??10}" style="width:70px;text-align:right"> %</span></div>
-        <div class="f"><label for="bext">其他支出／月</label><span class="inline" style="margin-left:auto">${cur()[1]}<input id="bext" type="number" inputmode="decimal" data-edit="bextra" value="${+B.extra||0}" style="width:100px;text-align:right"></span></div></div>
+        <div class="f"><label for="bbuf">緩衝比例</label><span class="inline" style="margin-left:auto"><input id="bbuf" type="number" inputmode="decimal" data-edit="bbuf" value="${esc(B.buffer??10)}" style="width:70px;text-align:right"> %</span></div>
+        <div class="f"><label for="bext">其他支出／月</label><span class="inline" style="margin-left:auto">${cur()[1]}<input id="bext" type="number" inputmode="decimal" data-edit="bextra" value="${esc(+B.extra||0)}" style="width:100px;text-align:right"></span></div></div>
       <div class="hint">緩衝：帳單可能比預估貴一點，預算和存錢金額都會多留這個比例。其他支出：吃飯、購物等不是固定帳單的花費，每月抓一個數字，0 代表不列入。</div></section>`:''}
   </div></div>`;
 }
@@ -922,7 +927,7 @@ function renderBudget(){
 function renderJar(){
   if(!jarOf(curJar)) curJar=S.jars[0]?.id||null;
   const j=jarOf(curJar);
-  const picker=`<div class="chips">${S.jars.map(x=>`<button class="chip" data-act="pickjar" data-id="${x.id}" aria-pressed="${x.id===curJar}" style="${x.id===curJar?'color:var(--accent)':''}">${jarIcon(x,true)}<span style="color:var(--ink)">${esc(x.name)}</span><span class="num tiny ${jarBad(x,jarBalance(x.id))?'':'muted'}" style="${jarBad(x,jarBalance(x.id))?'color:var(--neg)':''}">${money0(jarBalance(x.id))}</span></button>`).join('')}<button class="chip addchip" data-act="newjar" data-eo>＋ 新增存錢罐</button>${S.jars.length>1?'<button class="chip" data-act="sortjars" data-eo>調整順序</button>':''}</div>`;
+  const picker=`<div class="chips">${S.jars.map(x=>`<button class="chip" data-act="pickjar" data-id="${esc(x.id)}" aria-pressed="${esc(x.id===curJar)}" style="${esc(x.id===curJar?'color:var(--accent)':'')}">${jarIcon(x,true)}<span style="color:var(--ink)">${esc(x.name)}</span><span class="num tiny ${jarBad(x,jarBalance(x.id))?'':'muted'}" style="${esc(jarBad(x,jarBalance(x.id))?'color:var(--neg)':'')}">${money0(jarBalance(x.id))}</span></button>`).join('')}<button class="chip addchip" data-act="newjar" data-eo>＋ 新增存錢罐</button>${S.jars.length>1?'<button class="chip" data-act="sortjars" data-eo>調整順序</button>':''}</div>`;
   if(!j){main.innerHTML=topbar('資金','',gearBtn())+subNav()+`<div class="stack">${picker}<div class="card empty">還沒有存錢罐。按「新增存錢罐」建立第一個。</div></div>`;return}
   const l=jarLedger(j.id),bal=l.length?l.at(-1).bal:0;
   const tot=S.jars.reduce((a,x)=>{const b=jarBalance(x.id);if(jarAvail(x))a.av+=b;if(jtype(x)==='credit'&&b<0)a.debt-=b;a.all+=b;return a},{av:0,debt:0,all:0});
@@ -931,16 +936,16 @@ function renderJar(){
   <div class="stack">
     ${sum3}${picker}
     <section class="card jar ${jarBad(j,bal)?'neg':''}">
-      <div class="row between"><span class="label jl">${jarIcon(j,true)}${esc(j.name)}</span><div class="inline"><button class="btn sm ${j.pin?'primary':'ghost'}" data-act="pinjar" data-eo data-id="${j.id}">${j.pin?'已釘選到首頁':'釘選到首頁'}</button><button class="btn sm ghost" data-act="editjar" data-eo data-id="${j.id}">編輯</button></div></div>
+      <div class="row between"><span class="label jl">${jarIcon(j,true)}${esc(j.name)}</span><div class="inline"><button class="btn sm ${j.pin?'primary':'ghost'}" data-act="pinjar" data-eo data-id="${esc(j.id)}">${j.pin?'已釘選到首頁':'釘選到首頁'}</button><button class="btn sm ghost" data-act="editjar" data-eo data-id="${esc(j.id)}">編輯</button></div></div>
       ${j.desc?`<div class="small muted">${esc(j.desc)}</div>`:''}
       <div class="bal num">${money(bal)}</div>
       <div class="note">${jarNote(j,bal)}${jarAlerts(j)?`・低於 <span class="num">${money0(j.alert)}</span> 會提醒你`:''}</div>
-      <div class="acts"><button class="btn primary sm" data-act="request" data-eo data-id="${j.id}">匯出明細</button><button class="btn sm" data-act="deposit" data-eo data-id="${j.id}">存入</button>${S.jars.length>1?`<button class="btn sm" data-act="xfer" data-eo data-id="${j.id}">互轉</button>`:''}<button class="btn sm" data-act="adjust" data-eo data-id="${j.id}">取出</button><label class="btn sm ghost" data-eo>匯入銀行明細<input type="file" accept=".csv,.ofx,.qfx,.qif,.txt,text/csv" hidden data-bankjar="${j.id}"></label></div>
+      <div class="acts"><button class="btn primary sm" data-act="request" data-eo data-id="${esc(j.id)}">匯出明細</button><button class="btn sm" data-act="deposit" data-eo data-id="${esc(j.id)}">存入</button>${S.jars.length>1?`<button class="btn sm" data-act="xfer" data-eo data-id="${esc(j.id)}">互轉</button>`:''}<button class="btn sm" data-act="adjust" data-eo data-id="${esc(j.id)}">取出</button><label class="btn sm ghost" data-eo>匯入銀行明細<input type="file" accept=".csv,.ofx,.qfx,.qif,.txt,text/csv" hidden data-bankjar="${esc(j.id)}"></label></div>
     </section>
     <div class="hint">記開銷時「從哪裡扣」選這個存錢罐，就會自動從這裡扣掉，不用再記第二次。</div>
-    <div class="card list">${l.slice().reverse().map(r=>`<button class="item" data-act="${r.exp?'edit':'editmove'}" data-id="${r.exp?r.exp.id:r.mv.id}">
+    <div class="card list">${l.slice().reverse().map(r=>`<button class="item" data-act="${esc(r.exp?'edit':'editmove')}" data-id="${esc(r.exp?r.exp.id:r.mv.id)}">
       <span class="grow"><span class="ell" style="display:block;font-weight:600">${esc(r.exp?title(r.exp):r.label)}${r.exp?.asset?`<span class="muted" style="font-weight:500">・${esc(assetShort(r.exp.asset))}</span>`:''}</span><span class="tiny muted">${slash(r.date)}${r.exp&&shortPeriod(r.exp)?'・用 '+shortPeriod(r.exp):''}${r.mv?.xfer?'・互轉':r.mv?(r.amount>0?'・存入':'・取出'):''}</span></span>
-      <span style="text-align:right"><span class="amt num" style="display:block;${r.amount>0?'color:var(--accent)':''}">${money(r.amount,true)}</span><span class="tiny num ${r.bal<0?'':'faint'}" style="${r.bal<0?'color:var(--neg)':''}">餘 ${money(r.bal)}</span></span></button>`).join('')||'<div class="empty">還沒有紀錄</div>'}</div>
+      <span style="text-align:right"><span class="amt num" style="display:block;${r.amount>0?'color:var(--accent)':''}">${money(r.amount,true)}</span><span class="tiny num ${r.bal<0?'':'faint'}" style="${esc(r.bal<0?'color:var(--neg)':'')}">餘 ${money(r.bal)}</span></span></button>`).join('')||'<div class="empty">還沒有紀錄</div>'}</div>
   </div>`;
 }
 // 匯出明細: a jar's statement for a period (opening, in, out, closing), copied as text or saved as a CSV that Excel opens.
@@ -954,12 +959,12 @@ function requestSheet(jid){
   let per=j.per&&P[j.per]?j.per:hasFc?'since':'month',from=j.from||mStart,to=j.to||TODAY;
   openSheet('匯出明細',`<div class="form">
     <div class="fgroup">
-      <div class="f col"><label>期間</label><div class="seg" id="rp">${Object.entries(P).map(([k,v])=>`<button type="button" data-p="${k}" aria-pressed="${k===per}">${v[0]}</button>`).join('')}</div></div>
+      <div class="f col"><label>期間</label><div class="seg" id="rp">${Object.entries(P).map(([k,v])=>`<button type="button" data-p="${esc(k)}" aria-pressed="${esc(k===per)}">${v[0]}</button>`).join('')}</div></div>
       <div class="f" id="rcust" hidden><label>從</label><span class="inline" style="margin-left:auto"><input id="rfrom" type="date"><span class="small muted">到</span><input id="rto" type="date"></span></div>
     </div>
     <div class="card pad stack" style="gap:6px" id="rsum"></div>
     ${hasFc?`<details class="how" id="rfc"${per==='since'?' open':''}><summary>未來要繳和建議存入</summary>
-      <div class="fgroup" style="margin-top:10px"><div class="f"><label>預估未來</label><div class="seg" style="margin-left:auto" id="rm">${[3,6,12].map(m=>`<button type="button" data-m="${m}" aria-pressed="${m===months}">${m} 個月</button>`).join('')}</div></div><div id="estlist"></div></div>
+      <div class="fgroup" style="margin-top:10px"><div class="f"><label>預估未來</label><div class="seg" style="margin-left:auto" id="rm">${[3,6,12].map(m=>`<button type="button" data-m="${esc(m)}" aria-pressed="${esc(m===months)}">${m} 個月</button>`).join('')}</div></div><div id="estlist"></div></div>
       <div class="hint">只算從「${esc(j.name)}」扣的固定帳單，金額和「預算」頁同一套算法。不想算進去的點一下取消勾選。</div>
       <div class="card pad stack" style="gap:6px" id="calc"></div></details>`:''}
     <pre class="req" id="reqtxt"></pre>
@@ -971,12 +976,12 @@ function requestSheet(jid){
       const [a,b]=range(),rows=l.filter(r=>r.date>=a&&r.date<=b),before=l.filter(r=>r.date<a),open=before.length?before.at(-1).bal:0;
       const inn=rows.filter(r=>r.amount>0).reduce((t,r)=>t+r.amount,0),out=rows.filter(r=>r.amount<0).reduce((t,r)=>t+r.amount,0),close=open+inn+out;
       $('#rcust').hidden=per!=='custom';
-      const line=(k,v,b,sg)=>`<div class="row between ${b?'':'small'}"${b?' style="border-top:1px solid var(--line);padding-top:8px"':''}><span class="${b?'':'muted'}">${b?`<b>${k}</b>`:k}</span>${b?`<b class="num">${money(v)}</b>`:`<span class="num">${money(v,sg)}</span>`}</div>`;
+      const line=(k,v,b,sg)=>`<div class="row between ${b?'':'small'}"${b?' style="border-top:1px solid var(--line);padding-top:8px"':''}><span class="${esc(b?'':'muted')}">${b?`<b>${k}</b>`:k}</span>${b?`<b class="num">${money(v)}</b>`:`<span class="num">${money(v,sg)}</span>`}</div>`;
       $('#rsum').innerHTML=`<div class="tiny muted">${slash(a)} – ${slash(b)}・${rows.length} 筆</div>`+line('期初餘額',open)+line('存入／收入',inn,0,1)+line('支出／取出',out,0,1)+line('期末餘額',close,1);
       let txt=`${j.name}・明細（${slash(a)} – ${slash(b)}）\n\n期初餘額：${money(open)}\n`+(rows.map(r=>`${slash(r.date).slice(5)}  ${r.exp?withAsset(fullName(r.exp),r.exp.asset):r.label}  ${money(r.amount,true)}`).join('\n')||'（這段期間沒有紀錄）')+
         `\n\n存入／收入：${money(inn,true)}\n支出／取出：${money(out,true)}\n期末餘額：${money(close)}`;
       if(hasFc){const items=forecast(jid,months),flow=items.filter(i=>!off.has(i.key)).reduce((t,i)=>t+i.total,0),bal=jarBalance(jid),need=Math.max(0,-(bal+flow));
-        $('#estlist').innerHTML=items.map(i=>`<button class="est" data-k="${i.key}"><span class="chk${off.has(i.key)?'':' on'}">${off.has(i.key)?'':ICON.check}</span><span class="grow"><span class="ell" style="display:block;font-weight:600">${esc(i.label)}</span><span class="tiny muted">${i.note}・${i.n} 次 × 約 <span class="num">${money(i.each)}</span></span></span><span class="num" style="font-weight:600">${money(i.total)}</span></button>`).join('')||'<div class="empty">這段時間沒有預估的帳單</div>';
+        $('#estlist').innerHTML=items.map(i=>`<button class="est" data-k="${esc(i.key)}"><span class="chk${off.has(i.key)?'':' on'}">${off.has(i.key)?'':ICON.check}</span><span class="grow"><span class="ell" style="display:block;font-weight:600">${esc(i.label)}</span><span class="tiny muted">${i.note}・${i.n} 次 × 約 <span class="num">${money(i.each)}</span></span></span><span class="num" style="font-weight:600">${money(i.total)}</span></button>`).join('')||'<div class="empty">這段時間沒有預估的帳單</div>';
         $('#calc').innerHTML=`<div class="row between small"><span class="muted">目前餘額</span><span class="num">${money(bal)}</span></div><div class="row between small"><span class="muted">未來 ${months} 個月要繳</span><span class="num">${money(flow)}</span></div><div class="row between" style="border-top:1px solid var(--line);padding-top:8px"><b>建議存入</b><b class="num" style="font-size:20px">${money(need)}</b></div>`;
         root.querySelectorAll('.est').forEach(x=>x.onclick=()=>{off.has(x.dataset.k)?off.delete(x.dataset.k):off.add(x.dataset.k);draw()});
         if($('#rfc').open)txt+=`\n\n未來 ${months} 個月要繳：\n`+items.filter(i=>!off.has(i.key)).map(i=>`・${i.label} ${i.n} 次 約 ${money(i.total)}`).join('\n')+`\n合計：${money(flow)}\n建議存入：${money(need)}`;
@@ -1001,12 +1006,12 @@ function requestSheet(jid){
 function moveForm(m,kind,jid){
   const isNew=!m; m=m||{id:uid('m'),date:stickyDate(),amount:'',kind,note:'',jar:jid};
   openSheet(isNew?(m.kind==='in'?'存入':'取出'):'編輯',`<div class="form">
-    <div class="fgroup"><div class="amountin"><span>${cur()[1]}</span><input id="ja" type="number" inputmode="decimal" placeholder="${zeroText()}" value="${m.amount}"></div></div>
+    <div class="fgroup"><div class="amountin"><span>${cur()[1]}</span><input id="ja" type="number" inputmode="decimal" placeholder="${esc(zeroText())}" value="${esc(m.amount)}"></div></div>
     <div class="fgroup">
-      <div class="f"><label for="jj">存錢罐</label><select id="jj">${S.jars.map(j=>`<option value="${j.id}"${j.id===m.jar?' selected':''}>${esc(j.name)}</option>`).join('')}</select></div>
+      <div class="f"><label for="jj">存錢罐</label><select id="jj">${S.jars.map(j=>`<option value="${esc(j.id)}"${j.id===m.jar?' selected':''}>${esc(j.name)}</option>`).join('')}</select></div>
       <div class="f"><label for="jk">類型</label><select id="jk"><option value="in"${m.kind==='in'?' selected':''}>存入</option><option value="out"${m.kind==='out'?' selected':''}>取出（不算開銷）</option></select></div>
-      <div class="f"><label for="jd">日期</label><input id="jd" type="date" value="${m.date}"></div>
-      <div class="f"><label for="jn">說明</label><input id="jn" type="text" value="${esc(m.note)}" placeholder="${m.kind==='in'?'例如：媽媽匯入':'例如：領現金、數字對不上的調整'}"></div></div>
+      <div class="f"><label for="jd">日期</label><input id="jd" type="date" value="${esc(m.date)}"></div>
+      <div class="f"><label for="jn">說明</label><input id="jn" type="text" maxlength="5000" value="${esc(m.note)}" placeholder="${esc(m.kind==='in'?'例如：媽媽匯入':'例如：領現金、數字對不上的調整')}"></div></div>
     <div class="hint">${m.kind==='in'?'存入：錢放進這個罐子。':'取出：錢從罐子拿走，但不算一筆開銷（例如領現金、修正餘額）。要記成開銷的話，請用「記一筆」並選從這個罐子扣。'}</div>
     ${isNew?'':'<div id="jdelwrap"><button class="btn danger" style="width:100%" id="jdel">刪除</button></div>'}</div>`,root=>{
     root.querySelector('#jsave').onclick=()=>{const a=roundAmt(root.querySelector('#ja').value);if(!(a>0)){toast('請輸入大於 0 的金額');return}
@@ -1019,14 +1024,14 @@ function moveForm(m,kind,jid){
 function xferForm(xid,fromJar){
   const pair=xid?S.moves.filter(m=>m.xfer===xid):[], out0=pair.find(m=>m.kind==='out'), in0=pair.find(m=>m.kind==='in');
   const isNew=!xid, from=out0?.jar||fromJar||S.jars[0]?.id, to=in0?.jar||S.jars.find(j=>j.id!==from)?.id;
-  const opts=sel=>S.jars.map(j=>`<option value="${j.id}"${j.id===sel?' selected':''}>${esc(j.name)}</option>`).join('');
+  const opts=sel=>S.jars.map(j=>`<option value="${esc(j.id)}"${j.id===sel?' selected':''}>${esc(j.name)}</option>`).join('');
   openSheet(isNew?'存錢罐互轉':'編輯互轉',`<div class="form">
-    <div class="fgroup"><div class="amountin"><span>${cur()[1]}</span><input id="xa" type="number" inputmode="decimal" placeholder="${zeroText()}" value="${out0?.amount??''}"></div></div>
+    <div class="fgroup"><div class="amountin"><span>${cur()[1]}</span><input id="xa" type="number" inputmode="decimal" placeholder="${esc(zeroText())}" value="${esc(out0?.amount??'')}"></div></div>
     <div class="fgroup">
       <div class="f"><label for="xf">從</label><select id="xf" data-title="從哪個存錢罐轉出">${opts(from)}</select></div>
       <div class="f"><label for="xt">轉到</label><select id="xt" data-title="轉到哪個存錢罐">${opts(to)}</select></div>
-      <div class="f"><label for="xd">日期</label><input id="xd" type="date" value="${out0?.date||stickyDate()}"></div>
-      <div class="f"><label for="xn">說明</label><input id="xn" type="text" value="${esc(out0?.note||'')}" placeholder="選填，例如：每月轉生活費"></div></div>
+      <div class="f"><label for="xd">日期</label><input id="xd" type="date" value="${esc(out0?.date||stickyDate())}"></div>
+      <div class="f"><label for="xn">說明</label><input id="xn" type="text" maxlength="5000" value="${esc(out0?.note||'')}" placeholder="選填，例如：每月轉生活費"></div></div>
     <div class="hint">互轉只是把錢從一個罐子搬到另一個，不算收入也不算支出，總額不變。</div>
     ${isNew?'':'<div id="xdelwrap"><button class="btn danger" style="width:100%" id="xdel">刪除這筆互轉</button></div>'}</div>`,root=>{
     const $=q=>root.querySelector(q);
@@ -1046,16 +1051,16 @@ const rbOpen=()=>S.expenses.filter(e=>e.rb&&!e.rb.done).sort((a,b)=>a.date<b.dat
 function rbCard(){
   const L=rbOpen();if(!L.length)return '';
   return `<section class="card"><div class="row between pad" style="padding-bottom:6px"><h2 class="h2">待收回</h2><b class="num">${money(sum(L))}</b></div><div class="list">
-    ${L.slice(0,6).map(e=>`<div class="uprow"><button class="item" data-act="edit" data-id="${e.id}">${catIcon(catOf(e.sub)?.id,false,e.sub)}<span class="grow"><span class="ell" style="display:block;font-weight:600">${esc(title(e))}</span><span class="tiny muted">${md(e.date)}${e.rb.who?'・'+esc(e.rb.who):''}</span></span><span class="amt num">${money(e.amount)}</span></button>${canEdit()?`<button class="btn sm" data-act="rbdone" data-id="${e.id}">收回</button>`:''}</div>`).join('')}
+    ${L.slice(0,6).map(e=>`<div class="uprow"><button class="item" data-act="edit" data-id="${esc(e.id)}">${catIcon(catOf(e.sub)?.id,false,e.sub)}<span class="grow"><span class="ell" style="display:block;font-weight:600">${esc(title(e))}</span><span class="tiny muted">${md(e.date)}${e.rb.who?'・'+esc(e.rb.who):''}</span></span><span class="amt num">${money(e.amount)}</span></button>${canEdit()?`<button class="btn sm" data-act="rbdone" data-id="${esc(e.id)}">收回</button>`:''}</div>`).join('')}
     ${L.length>6?`<div class="tiny muted pad" style="padding-top:4px">還有 ${L.length-6} 筆</div>`:''}</div></section>`;
 }
 function rbDone(e){
   const jars=S.jars.filter(j=>jtype(j)!=='credit');let jar=jarOf(e.src)&&jtype(jarOf(e.src))!=='credit'?e.src:'';
   openSheet('收回報銷',`<div class="form">
     <div class="small muted">${esc(title(e))}${e.rb.who?`・${esc(e.rb.who)}`:''}・${slash(e.date)}</div>
-    <div class="fgroup"><div class="amountin"><span>${cur()[1]}</span><input id="rba" type="number" inputmode="decimal" value="${e.amount}"></div></div>
-    <div class="fgroup"><div class="f"><label for="rbd">收到日期</label><input id="rbd" type="date" value="${TODAY}"></div>
-      <div class="f col"><label>存到哪裡</label><div class="seg wrap" id="rbj">${[...jars.map(j=>[j.id,j.name]),['','不存進存錢罐']].map(([k,l])=>`<button type="button" data-v="${k}" aria-pressed="${jar===k}">${esc(l)}</button>`).join('')}</div></div></div></div>`,root=>{
+    <div class="fgroup"><div class="amountin"><span>${cur()[1]}</span><input id="rba" type="number" inputmode="decimal" value="${esc(e.amount)}"></div></div>
+    <div class="fgroup"><div class="f"><label for="rbd">收到日期</label><input id="rbd" type="date" value="${esc(TODAY)}"></div>
+      <div class="f col"><label>存到哪裡</label><div class="seg wrap" id="rbj">${[...jars.map(j=>[j.id,j.name]),['','不存進存錢罐']].map(([k,l])=>`<button type="button" data-v="${esc(k)}" aria-pressed="${esc(jar===k)}">${esc(l)}</button>`).join('')}</div></div></div></div>`,root=>{
     root.querySelectorAll('#rbj [data-v]').forEach(b=>b.onclick=()=>{jar=b.dataset.v;root.querySelectorAll('#rbj [data-v]').forEach(x=>x.setAttribute('aria-pressed',x===b))});
     root.querySelector('#rbok').onclick=()=>{const a=roundAmt(root.querySelector('#rba').value),d=root.querySelector('#rbd').value||TODAY;if(!(a>0)){toast('請輸入大於 0 的金額');return}
       const before=clean(e.rb);let m=null;
@@ -1069,15 +1074,15 @@ function jarForm(j){
   const used=!isNew&&([...S.moves,...(S.movesTrash||[])].some(m=>m.jar===j.id)||[...S.expenses,...(S.trash||[])].some(e=>e.src===j.id));
   const d={type:jtype(j),icon:j.icon||null,color:j.color||null,avail:!!j.avail,pin:!!j.pin};
   const view=()=>({...j,...d});
-  const segH=(id,opts,v)=>`<div class="seg" id="${id}" style="margin-left:auto">${opts.map(([k,l])=>`<button type="button" data-v="${k}" aria-pressed="${String(v)===String(k)}">${l}</button>`).join('')}</div>`;
+  const segH=(id,opts,v)=>`<div class="seg" id="${esc(id)}" style="margin-left:auto">${opts.map(([k,l])=>`<button type="button" data-v="${esc(k)}" aria-pressed="${esc(String(v)===String(k))}">${l}</button>`).join('')}</div>`;
   openSheet(isNew?'新增存錢罐':'編輯存錢罐',`<div class="form">
     <div class="fgroup">
       <div class="f"><label for="jn">名稱</label><input id="jn" type="text" value="${esc(j.name)}" placeholder="例如：CommBank、國泰、媽媽"></div>
       <div class="f"><label>圖示</label><button type="button" class="fsel" id="jicon"></button></div>
-      <div class="f col"><label>顏色</label><div class="swatches" id="jcol">${COLORS.map(k=>`<button type="button" class="sw" data-col="${k}" style="--k:var(--k-${k})" aria-label="顏色 ${k}"></button>`).join('')}</div></div>
-      <div class="f col"><label>類型</label><div class="seg fill" id="jtype">${Object.entries(JTYPE).map(([k,[l]])=>`<button type="button" data-v="${k}" aria-pressed="${d.type===k}">${l}</button>`).join('')}</div></div>
+      <div class="f col"><label>顏色</label><div class="swatches" id="jcol">${COLORS.map(k=>`<button type="button" class="sw" data-col="${esc(k)}" style="--k:var(--k-${esc(k)})" aria-label="顏色 ${k}"></button>`).join('')}</div></div>
+      <div class="f col"><label>類型</label><div class="seg fill" id="jtype">${Object.entries(JTYPE).map(([k,[l]])=>`<button type="button" data-v="${esc(k)}" aria-pressed="${esc(d.type===k)}">${l}</button>`).join('')}</div></div>
       <div class="f" id="javw"><label>算進可用的錢</label>${segH('jav',[[1,'算'],[0,'不算']],d.avail?1:0)}</div>
-      <div class="f" id="jalw"><label for="jal">低於多少提醒</label><input id="jal" type="number" inputmode="decimal" value="${j.alert}" class="num"></div>
+      <div class="f" id="jalw"><label for="jal">低於多少提醒</label><input id="jal" type="number" inputmode="decimal" value="${esc(j.alert)}" class="num"></div>
       <div class="f"><label>首頁顯示</label>${segH('jpin',[[1,'釘選'],[0,'不顯示']],d.pin?1:0)}</div>
       <div class="f col"><label for="jdsc">說明</label><textarea id="jdsc" placeholder="選填">${esc(j.desc)}</textarea></div>
     </div>
@@ -1132,33 +1137,33 @@ function expenseForm(e,preset){
   let kind=isInSub(e.sub)?'in':'out';
   const srcs=[...S.jars.map(j=>[j.id,j.name]),[NONE,NONE_LABEL]];
   openSheet(isNew?'記一筆':(kind==='in'?'編輯收入':'編輯支出'),`<div class="form">
-    <div class="seg" id="xkind" style="align-self:center;padding:4px">${[['out','支出'],['in','收入']].map(([k,l])=>`<button type="button" data-kind="${k}" aria-pressed="${kind===k}" style="min-width:96px;padding:8px 16px">${l}</button>`).join('')}</div>
-    <div class="fgroup"><div class="amountin"><span>${cur()[1]}</span><input id="xa" type="number" inputmode="decimal" placeholder="${zeroText()}" value="${e.amount}"></div><div class="hint" id="xlast" style="text-align:center;padding-bottom:12px"></div></div>
+    <div class="seg" id="xkind" style="align-self:center;padding:4px">${[['out','支出'],['in','收入']].map(([k,l])=>`<button type="button" data-kind="${esc(k)}" aria-pressed="${esc(kind===k)}" style="min-width:96px;padding:8px 16px">${l}</button>`).join('')}</div>
+    <div class="fgroup"><div class="amountin"><span>${cur()[1]}</span><input id="xa" type="number" inputmode="decimal" placeholder="${esc(zeroText())}" value="${esc(e.amount)}"></div><div class="hint" id="xlast" style="text-align:center;padding-bottom:12px"></div></div>
     <div class="fgroup">
       <div class="f"><label for="xs">類別</label><select id="xs" data-layout="grid" data-title="選擇類別">${subOptions(e.sub,false,kind)}</select></div>
       <div class="f"><label for="xas">資產</label><select id="xas" data-title="選擇資產">${assetOptions(e.asset)}</select></div>
-      <div class="f"><label for="xn">名稱</label><input id="xn" type="text" value="${esc(e.name)}" placeholder="選填，不填就顯示類別"></div>
+      <div class="f"><label for="xn">名稱</label><input id="xn" type="text" maxlength="500" value="${esc(e.name)}" placeholder="選填，不填就顯示類別"></div>
     </div>
     <div class="fgroup">
-      <div class="f"><label>狀態</label><div class="seg" style="margin-left:auto"><button type="button" data-st="paid" aria-pressed="${e.status==='paid'}">已付</button><button type="button" data-st="due" aria-pressed="${e.status==='due'}">待繳</button></div></div>
-      <div class="f"><label for="xd" id="xdl">${e.status==='due'?'截止日':'付款日'}</label><input id="xd" type="date" value="${e.status==='due'?(e.due||e.date):e.date}"></div>
-      <div class="f xper"><label>使用期間</label><div class="inline" style="flex:1;justify-content:flex-end;gap:4px"><input id="xps" type="date" value="${e.ps||''}" style="max-width:140px;flex:none"><span class="faint">–</span><input id="xpe" type="date" value="${e.pe||''}" style="max-width:140px;flex:none"></div></div>
+      <div class="f"><label>狀態</label><div class="seg" style="margin-left:auto"><button type="button" data-st="paid" aria-pressed="${esc(e.status==='paid')}">已付</button><button type="button" data-st="due" aria-pressed="${esc(e.status==='due')}">待繳</button></div></div>
+      <div class="f"><label for="xd" id="xdl">${e.status==='due'?'截止日':'付款日'}</label><input id="xd" type="date" value="${esc(e.status==='due'?(e.due||e.date):e.date)}"></div>
+      <div class="f xper"><label>使用期間</label><div class="inline" style="flex:1;justify-content:flex-end;gap:4px"><input id="xps" type="date" value="${esc(e.ps||'')}" style="max-width:140px;flex:none"><span class="faint">–</span><input id="xpe" type="date" value="${esc(e.pe||'')}" style="max-width:140px;flex:none"></div></div>
       <div class="f xper" style="min-height:0;padding-top:0;border-top:0"><span class="hint" id="xtime" style="margin-left:auto"></span></div>
     </div>
     <div class="fgroup">
-      <div class="f col"><label id="xsrcl">${kind==='in'?'存到哪裡':'從哪裡扣'}</label><div class="seg" id="xsrc">${srcs.map(([k,v])=>`<button type="button" data-src="${k}" aria-pressed="${e.src===k}">${esc(k===NONE&&kind==='in'?'不存進存錢罐':v)}</button>`).join('')}</div></div>
+      <div class="f col"><label id="xsrcl">${kind==='in'?'存到哪裡':'從哪裡扣'}</label><div class="seg" id="xsrc">${srcs.map(([k,v])=>`<button type="button" data-src="${esc(k)}" aria-pressed="${esc(e.src===k)}">${esc(k===NONE&&kind==='in'?'不存進存錢罐':v)}</button>`).join('')}</div></div>
     </div>
     <div class="fgroup">
-      <div class="f"><label>記入收支</label><div class="seg" id="xnc" style="margin-left:auto"><button type="button" data-v="0" aria-pressed="${!e.nc}">記入</button><button type="button" data-v="1" aria-pressed="${!!e.nc}">不記入</button></div></div>
+      <div class="f"><label>記入收支</label><div class="seg" id="xnc" style="margin-left:auto"><button type="button" data-v="0" aria-pressed="${esc(!e.nc)}">記入</button><button type="button" data-v="1" aria-pressed="${esc(!!e.nc)}">不記入</button></div></div>
       <div class="f" id="xnch" style="min-height:0"${e.nc?'':' hidden'}><span class="hint">只留紀錄，不算進收支、預算、圖表和月報</span></div>
     </div>
     <div class="fgroup" id="xrbg"${kind==='in'?' hidden':''}>
-      <div class="f"><label>報銷</label><div class="seg" id="xrb" style="margin-left:auto"><button type="button" data-v="0" aria-pressed="${!e.rb}">不用</button><button type="button" data-v="1" aria-pressed="${!!e.rb}">要報銷</button></div></div>
+      <div class="f"><label>報銷</label><div class="seg" id="xrb" style="margin-left:auto"><button type="button" data-v="0" aria-pressed="${esc(!e.rb)}">不用</button><button type="button" data-v="1" aria-pressed="${esc(!!e.rb)}">要報銷</button></div></div>
       <div class="f" id="xrbw"${e.rb?'':' hidden'}><label for="xrbn">誰要還</label><input id="xrbn" type="text" list="xrbl" value="${esc(e.rb?.who||'')}" placeholder="例如：公司、媽媽"><datalist id="xrbl">${rbWhos().map(w=>`<option value="${esc(w)}">`).join('')}</datalist></div>
       ${e.rb?.done?`<div class="f" style="min-height:0"><span class="hint" style="margin-left:auto">${slash(e.rb.done)} 已收回 ${money(e.rb.got??e.amount)}</span></div>`:''}
     </div>
     <div class="fgroup">
-      <div class="f col"><label for="xno">備註</label><textarea id="xno" placeholder="例如：帳單期間、幫誰代付">${esc(e.note)}</textarea></div>
+      <div class="f col"><label for="xno">備註</label><textarea id="xno" maxlength="5000" placeholder="例如：帳單期間、幫誰代付">${esc(e.note)}</textarea></div>
       ${S.fields.map((f,i)=>`<div class="f"><label for="xf${i}">${esc(f)}</label><input id="xf${i}" type="text" value="${esc(e.extra[f]||'')}"></div>`).join('')}
       <div class="f col"><div class="row between"><label>收據・附件</label><label class="btn sm ghost"><input id="xr" type="file" accept="image/*,application/pdf" multiple hidden><span id="xrlabel">＋ 照片或 PDF</span></label></div><div class="rclist" id="xrlist"></div></div>
     </div>
@@ -1241,14 +1246,14 @@ function expenseForm(e,preset){
 /* ---------- 批次修改／刪除: records ticked in the list ---------- */
 // every field starts at 不改 (leave as is); only the ones changed are written. One 復原 puts all of them back.
 function batchEdit(list){
-  if(!list.length)return;const K='__keep',keep=`<option value="${K}" selected>不改</option>`;
-  const seg=(id,opts)=>`<div class="seg" id="${id}" style="margin-left:auto"><button type="button" data-v="${K}" aria-pressed="true">不改</button>${opts.map(([v,l])=>`<button type="button" data-v="${v}" aria-pressed="false">${l}</button>`).join('')}</div>`;
+  if(!list.length)return;const K='__keep',keep=`<option value="${esc(K)}" selected>不改</option>`;
+  const seg=(id,opts)=>`<div class="seg" id="${esc(id)}" style="margin-left:auto"><button type="button" data-v="${esc(K)}" aria-pressed="true">不改</button>${opts.map(([v,l])=>`<button type="button" data-v="${esc(v)}" aria-pressed="false">${l}</button>`).join('')}</div>`;
   openSheet(`批次修改 ${list.length} 筆`,`<div class="form">
     <div class="hint">只會改你有動到的欄位，其他保留原本的。</div>
     <div class="fgroup">
       <div class="f"><label for="bsub">類別</label><select id="bsub" data-title="類別">${keep}${subOptions('')}</select></div>
       <div class="f"><label for="bas">資產</label><select id="bas" data-title="資產">${keep}${assetOptions(null).replace(' selected','')}</select></div>
-      <div class="f"><label for="bsrc">存錢罐</label><select id="bsrc" data-title="存錢罐">${keep}${S.jars.map(j=>`<option value="${j.id}">${esc(j.name)}</option>`).join('')}<option value="${NONE}">${NONE_LABEL}</option></select></div>
+      <div class="f"><label for="bsrc">存錢罐</label><select id="bsrc" data-title="存錢罐">${keep}${S.jars.map(j=>`<option value="${esc(j.id)}">${esc(j.name)}</option>`).join('')}<option value="${esc(NONE)}">${NONE_LABEL}</option></select></div>
       <div class="f"><label for="bdate">日期</label><input id="bdate" type="date" placeholder="不改"></div>
       <div class="f"><label for="bname">名稱</label><input id="bname" type="text" placeholder="不改"></div>
     </div>
@@ -1312,7 +1317,7 @@ function trashItems(){
 function trashSheet(){
   const draw=root=>{const items=trashItems(),left=t=>Math.max(1,TRASH_DAYS-Math.floor((Date.now()-t)/864e5));
     root.querySelector('#tlist').innerHTML=items.map((it,k)=>`<div class="srow"><span class="grow"><span class="ell" style="display:block;font-weight:600">${esc(it.label)}</span><span class="tiny muted">${it.sub}・${left(it.at)} 天後永久刪除</span></span>
-      <span class="num small" style="white-space:nowrap">${money(it.amount,true)}</span><button class="btn sm" data-rs="${k}">救回</button><button class="xbtn" data-pg="${k}" aria-label="永久刪除">${ICON.trash}</button></div>`).join('')||'<div class="empty">沒有最近刪除的紀錄</div>';
+      <span class="num small" style="white-space:nowrap">${money(it.amount,true)}</span><button class="btn sm" data-rs="${esc(k)}">救回</button><button class="xbtn" data-pg="${esc(k)}" aria-label="永久刪除">${ICON.trash}</button></div>`).join('')||'<div class="empty">沒有最近刪除的紀錄</div>';
     root.querySelectorAll('[data-rs]').forEach(b=>b.onclick=()=>{items[+b.dataset.rs].restore();draw(root)});
     root.querySelectorAll('[data-pg]').forEach(b=>b.onclick=()=>{if(b.dataset.sure){items[+b.dataset.pg].purge();draw(root);toast('已永久刪除')}else{b.dataset.sure=1;b.style.color='var(--neg)';toast('再按一次永久刪除')}});};
   openSheet('最近刪除',`<div class="stack"><div class="hint">刪除的紀錄會在這裡保留 ${TRASH_DAYS} 天，之後自動永久刪除。救回後會回到原本的位置。</div><div class="card list" id="tlist"></div></div>`,draw);
@@ -1321,7 +1326,7 @@ function confirmIn(wrap,fn){wrap.innerHTML='<div class="inline" style="justify-c
   wrap.querySelector('#cy').onclick=fn;wrap.querySelector('#cn').onclick=()=>{closeSheet()}}
 
 /* ---------- setup ---------- */
-const delBtn=(act,id,label)=>`<button class="xbtn" data-act="${act}" data-id="${id}" aria-label="${label}">${ICON.trash}</button>`;
+const delBtn=(act,id,label)=>`<button class="xbtn" data-act="${esc(act)}" data-id="${esc(id)}" aria-label="${esc(label)}">${ICON.trash}</button>`;
 function renderSetup(){
   const tabs=canEdit()?[['ledger','帳本'],['assets','資產'],['cats','類別'],['bills','提醒'],['prefs','偏好'],['data','帳號']]:[['ledger','帳本'],['prefs','偏好'],['data','帳號']];
   if(!tabs.some(t=>t[0]===setupTab))setupTab='ledger';
@@ -1331,18 +1336,18 @@ function renderSetup(){
     const dsel=S.defAsset==='-'||S.assets.some(a=>a.id===S.defAsset&&!a.archived)?S.defAsset:'';
     body=`<div class="card pad stack" style="gap:8px"><b>記一筆時預設資產</b><select data-edit="defasset" data-id="" data-title="記一筆時預設資產" style="width:100%">
       <option value=""${!dsel?' selected':''}>上次用的</option><option value="-"${dsel==='-'?' selected':''}>不指定資產</option>
-      ${S.folders.map(f=>{const as=S.assets.filter(a=>a.folder===f.id&&!a.archived);return as.length?`<optgroup label="${esc(f.name)}">${as.map(a=>`<option value="${a.id}"${a.id===dsel?' selected':''}>${esc(a.name)}</option>`).join('')}</optgroup>`:''}).join('')}</select></div>
+      ${S.folders.map(f=>{const as=S.assets.filter(a=>a.folder===f.id&&!a.archived);return as.length?`<optgroup label="${esc(f.name)}">${as.map(a=>`<option value="${esc(a.id)}"${a.id===dsel?' selected':''}>${esc(a.name)}</option>`).join('')}</optgroup>`:''}).join('')}</select></div>
       <div class="hint">點資產可以改名稱、暱稱、圖示、分組，或封存、刪除。</div>`+S.folders.map(f=>{const as=S.assets.filter(a=>a.folder===f.id);
-      return `<div class="card"><div class="srow"><b class="grow">${esc(f.name)}</b><button class="btn sm ghost" data-act="editfolder" data-id="${f.id}">編輯分組</button></div>
-      ${as.map(a=>`<button class="item" data-act="editasset" data-id="${a.id}" style="${a.archived?'opacity:.55':''}">${assetIcon(a.kind)}<span class="grow"><span class="ell" style="display:block;font-weight:600">${esc(a.name)}</span>${a.nick?`<span class="tiny muted">${esc(a.nick)}</span>`:''}</span>${a.archived?'<span class="pill">已封存</span>':''}<span class="faint">›</span></button>`).join('')}
-      <button class="item" data-act="newasset" data-id="${f.id}"><span class="cic" style="--k:var(--accent)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span><span class="grow" style="color:var(--accent);font-weight:600">新增資產</span></button></div>`}).join('')+
+      return `<div class="card"><div class="srow"><b class="grow">${esc(f.name)}</b><button class="btn sm ghost" data-act="editfolder" data-id="${esc(f.id)}">編輯分組</button></div>
+      ${as.map(a=>`<button class="item" data-act="editasset" data-id="${esc(a.id)}" style="${esc(a.archived?'opacity:.55':'')}">${assetIcon(a.kind)}<span class="grow"><span class="ell" style="display:block;font-weight:600">${esc(a.name)}</span>${a.nick?`<span class="tiny muted">${esc(a.nick)}</span>`:''}</span>${a.archived?'<span class="pill">已封存</span>':''}<span class="faint">›</span></button>`).join('')}
+      <button class="item" data-act="newasset" data-id="${esc(f.id)}"><span class="cic" style="--k:var(--accent)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span><span class="grow" style="color:var(--accent);font-weight:600">新增資產</span></button></div>`}).join('')+
       `<div class="inline"><button class="btn ghost" data-act="newfolder">＋ 新增分組</button>${S.folders.length>1?'<button class="btn ghost" data-act="sortfolders">調整分組順序</button>':''}</div>
       <div class="hint">資產可以是房子、車子或任何想分開記帳的東西，記帳時是選填的。分組用來把資產分開，例如個人、公司、家人；只有一組時首頁不會顯示組名。</div>`;
   } else if(setupTab==='cats'){
     const cnt=id=>S.expenses.filter(e=>e.sub===id).length;
     body=`<div class="hint">點小類可以改名、搬到別的大類或刪除；點「編輯」可以改大類名稱、設定它是支出還是收入、調整小類順序。</div>`+
-      S.cats.map(c=>`<div class="card pad stack" style="gap:12px"><div class="row">${catIcon(c.id)}<b class="grow">${esc(c.name)}${c.kind==='in'?' <span class="pill acc">收入</span>':''}</b><button class="btn sm ghost" data-act="editcat" data-id="${c.id}">編輯</button></div>
-        <div class="subgrid">${c.subs.map(x=>`<button class="stile" data-act="editsub" data-id="${x.id}">${catIcon(c.id,true,x.id)}<span class="ell">${esc(x.name)}</span>${cnt(x.id)?`<span class="tiny faint num">${cnt(x.id)}</span>`:''}</button>`).join('')}<button class="stile add" data-act="newsub" data-id="${c.id}">＋ 新增小類</button></div></div>`).join('')+
+      S.cats.map(c=>`<div class="card pad stack" style="gap:12px"><div class="row">${catIcon(c.id)}<b class="grow">${esc(c.name)}${c.kind==='in'?' <span class="pill acc">收入</span>':''}</b><button class="btn sm ghost" data-act="editcat" data-id="${esc(c.id)}">編輯</button></div>
+        <div class="subgrid">${c.subs.map(x=>`<button class="stile" data-act="editsub" data-id="${esc(x.id)}">${catIcon(c.id,true,x.id)}<span class="ell">${esc(x.name)}</span>${cnt(x.id)?`<span class="tiny faint num">${cnt(x.id)}</span>`:''}</button>`).join('')}<button class="stile add" data-act="newsub" data-id="${esc(c.id)}">＋ 新增小類</button></div></div>`).join('')+
       `<div class="inline"><button class="btn ghost" data-act="newcat">＋ 新增大類</button><button class="btn ghost" data-act="sortcats">調整大類順序</button><button class="btn ghost" data-act="tplcats">套用範本…</button></div>
       <details class="card adv"${S.fields.length?' open':''}><summary class="srow"><b class="grow">進階設定</b><span class="tiny muted">自訂欄位${S.fields.length?`（${S.fields.length}）`:''}</span></summary>
         <div class="pad stack" style="gap:12px;padding-top:0"><div class="row"><b class="grow small">自訂欄位</b>${S.fields.length>1?'<button class="btn sm ghost" data-act="sortlist" data-id="fields">調整順序</button>':''}</div>
@@ -1351,16 +1356,16 @@ function renderSetup(){
   } else if(setupTab==='bills'){
     const up=upcoming();
     body=`<div class="hint">App 會用「上一次付款日 + 週期」推算下次大概什麼時候要繳。記了新的一筆，下次日期就會自動往後推。點帳單可以修改或刪除。</div>
-    <div class="card">${S.bills.map(b=>{const u=up.find(x=>x.asset===b.asset&&x.sub===b.sub);return `<div class="billrow"><button class="item" data-act="editbill" data-id="${b.id}" style="${b.on?'':'opacity:.55'}">${catIcon(catOf(b.sub)?.id,false,b.sub)}<span class="grow"><span class="ell" style="display:block;font-weight:600">${esc(withAsset(subName(b.sub),b.asset))}</span><span class="tiny muted">${CYC[b.cycle][0]}・${b.mode==='pre'?'預付':'後付'}・下次 ${u?slash(u.date):'—'}・提前 ${b.lead} 天</span></span></button>
-      <button class="btn sm ${b.on?'primary':'ghost'}" data-act="billon" data-id="${b.id}" aria-label="${b.on?'關閉提醒':'開啟提醒'}">${b.on?'開':'關'}</button></div>`}).join('')||'<div class="empty">還沒有固定帳單</div>'}
+    <div class="card">${S.bills.map(b=>{const u=up.find(x=>x.asset===b.asset&&x.sub===b.sub);return `<div class="billrow"><button class="item" data-act="editbill" data-id="${esc(b.id)}" style="${esc(b.on?'':'opacity:.55')}">${catIcon(catOf(b.sub)?.id,false,b.sub)}<span class="grow"><span class="ell" style="display:block;font-weight:600">${esc(withAsset(subName(b.sub),b.asset))}</span><span class="tiny muted">${CYC[b.cycle][0]}・${b.mode==='pre'?'預付':'後付'}・下次 ${u?slash(u.date):'—'}・提前 ${b.lead} 天</span></span></button>
+      <button class="btn sm ${b.on?'primary':'ghost'}" data-act="billon" data-id="${esc(b.id)}" aria-label="${esc(b.on?'關閉提醒':'開啟提醒')}">${b.on?'開':'關'}</button></div>`}).join('')||'<div class="empty">還沒有固定帳單</div>'}
       <button class="item" data-act="newbill"><span class="cic" style="--k:var(--accent)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span><span class="grow" style="color:var(--accent);font-weight:600">新增固定帳單</span></button></div>
-      <div class="card"><div class="srow"><b class="grow">存錢罐低於多少時提醒</b></div>${S.jars.filter(jarAlerts).map(j=>`<div class="srow" style="padding-left:28px"><span class="grow">${esc(j.name)}</span><input type="number" class="search num" style="width:120px;text-align:right;padding:6px 10px" value="${j.alert}" data-edit="jaralert" data-id="${j.id}" aria-label="${esc(j.name)} 提醒金額"></div>`).join('')||'<div class="srow small muted">還沒有存錢罐</div>'}</div>
+      <div class="card"><div class="srow"><b class="grow">存錢罐低於多少時提醒</b></div>${S.jars.filter(jarAlerts).map(j=>`<div class="srow" style="padding-left:28px"><span class="grow">${esc(j.name)}</span><input type="number" class="search num" style="width:120px;text-align:right;padding:6px 10px" value="${esc(j.alert)}" data-edit="jaralert" data-id="${esc(j.id)}" aria-label="${esc(j.name)} 提醒金額"></div>`).join('')||'<div class="srow small muted">還沒有存錢罐</div>'}</div>
       <div class="hint">提醒會顯示在首頁的「接下來要繳」。要收到 iPhone 推播通知，到「設定 → 偏好 → 推播通知」開啟。</div>`;
   } else if(setupTab==='prefs'){
     loadFonts(Object.keys(FONTS));
     body=lockCard()+pushCard()+`<button class="card pad row" data-act="guide" style="text-align:left"><span class="dot">${ICON.pick}</span><span class="grow"><b>使用說明</b><span class="tiny muted" style="display:block">再看一次第一次打開時的介紹${isIOS()?'・加入主畫面的步驟':''}</span></span><span class="muted">›</span></button>
       ${isIOS()?'<button class="btn ghost sm" data-act="a2hs" style="align-self:flex-start">iPhone／iPad 加入主畫面的步驟</button>':''}
-      <div class="card"><div class="srow"><b class="grow">字體</b></div>${Object.entries(FONTS).map(([k,[n,fam]])=>`<button class="item" data-act="font" data-id="${k}" style="font-family:${fam?`'${fam}',`:''}${BASE_UI.replace(/"/g,"'")}">
+      <div class="card"><div class="srow"><b class="grow">字體</b></div>${Object.entries(FONTS).map(([k,[n,fam]])=>`<button class="item" data-act="font" data-id="${esc(k)}" style="font-family:${fam?`'${fam}',`:''}${BASE_UI.replace(/"/g,"'")}">
         <span class="chk${(PREFS.font||'system')===k?' on':''}" style="border-radius:50%">${(PREFS.font||'system')===k?ICON.check:''}</span>
         <span class="grow"><span style="display:block;font-weight:600">${n}</span><span class="small muted">比記本・十一月電費 ${money(-238.68)}・存錢罐</span></span></button>`).join('')}</div>
       <div class="card"><div class="srow"><b class="grow">自己的字型檔</b></div>
@@ -1375,12 +1380,12 @@ function renderSetup(){
   } else {
     const flags=S.expenses.filter(e=>e.flag), u=USER||{}, linked=(u.providerData||[]).map(p=>p.providerId);
     body=`<div class="card"><div class="srow"><span class="grow"><b>${esc(u.displayName||u.email||'已登入')}</b><span class="tiny muted" style="display:block">${esc(u.email||'')}</span></span><button class="btn sm ghost" data-act="logout">登出</button></div>
-      ${[['google','google.com'],['github','github.com']].map(([k,p])=>`<div class="srow"><span class="grow">${B.providerLabel(p)} 登入</span>${linked.includes(p)?'<span class="small" style="color:var(--accent);font-weight:600">已連結 ✓</span>':`<button class="btn sm" data-act="linkp" data-id="${k}">連結</button>`}</div>`).join('')}
+      ${[['google','google.com'],['github','github.com']].map(([k,p])=>`<div class="srow"><span class="grow">${B.providerLabel(p)} 登入</span>${linked.includes(p)?'<span class="small" style="color:var(--accent);font-weight:600">已連結 ✓</span>':`<button class="btn sm" data-act="linkp" data-id="${esc(k)}">連結</button>`}</div>`).join('')}
       <div class="srow"><span class="grow">Email 和密碼登入</span>${linked.includes('password')?'<span class="small" style="color:var(--accent);font-weight:600">已設定 ✓</span>':'<button class="btn sm" data-act="addpw">設定密碼</button>'}</div></div>
       <div class="hint">連結多種登入方式後，用哪一種登入都會看到同一份資料。</div>
       <div class="card"><div class="srow"><b class="grow">Excel 匯出與備份</b></div>
         <div class="srow xrow"><span class="grow"><b>備份到 iCloud</b><span class="tiny muted" style="display:block">把完整帳本 Excel 存進 iCloud 雲碟（也可以選 Google 雲端硬碟）。</span></span><button class="btn primary sm" data-act="icloud">備份</button></div>
-        <div class="srow xrow"><span class="grow"><b>完整帳本 Excel</b><span class="tiny muted" style="display:block">所有紀錄：總覽、收支明細、月度損益、年度類別、資產收支、存錢罐和預算。也是完整備份，可以用「匯入」還原。</span><span class="tiny" style="display:block;margin-top:2px;${backupDays()>30?'color:var(--warn)':'color:var(--muted)'}">${backupText()}</span></span><button class="btn sm" data-act="exportx">匯出</button></div>
+        <div class="srow xrow"><span class="grow"><b>完整帳本 Excel</b><span class="tiny muted" style="display:block">所有紀錄：總覽、收支明細、月度損益、年度類別、資產收支、存錢罐和預算。也是完整備份（含留言、圖示、最近刪除和收據；收據太多放不下時會另外提示），可以用「匯入」還原。</span><span class="tiny" style="display:block;margin-top:2px;${backupDays()>30?'color:var(--warn)':'color:var(--muted)'}">${backupText()}</span></span><button class="btn sm" data-act="exportx">匯出</button></div>
         <div class="srow xrow"><span class="grow"><b>單月報表 Excel</b><span class="tiny muted" style="display:block">只有一個月：收支摘要、明細和收據照片，適合每月給家人或會計看。</span></span><button class="btn sm" data-tab="report">選月份</button></div>
         ${canEdit()?`<button class="item" data-act="trash"><span class="cic" style="--k:var(--muted)">${ICON.trash}</span><span class="grow"><b>最近刪除</b><span class="tiny muted" style="display:block">刪掉的紀錄保留 ${TRASH_DAYS} 天，可以救回</span></span><span class="tiny muted num">${trashItems().length||''}</span><span class="faint">›</span></button>`:''}
         ${canEdit()?`<div class="srow xrow"><span class="grow"><b>匯入銀行明細</b><span class="tiny muted" style="display:block">任何銀行或信用卡網銀下載的 CSV、OFX／QFX、QIF 檔（台灣、澳洲、美國、英國、日本…都可以）。會自動判斷類別、跳過重複，確認後才加進帳本。</span>
@@ -1390,9 +1395,9 @@ function renderSetup(){
         <div class="srow"><span class="grow small muted">從 Excel 還原或搬家</span><label class="btn sm ghost" data-eo><input type="file" id="impfile" accept=".xlsx" hidden>匯入 Excel</label></div><div id="impwrap"></div></div>
 
       ${flags.length&&canEdit()?`<div class="card"><div class="srow"><b class="grow">匯入資料確認（${flags.length}）</b></div>
-      ${flags.map(e=>`<button class="item" data-act="edit" data-id="${e.id}"><span class="grow"><b class="ell" style="display:block">${esc(withAsset(title(e),e.asset))}</b><span class="tiny muted">${esc(e.flag)}</span></span><span class="muted">›</span></button>`).join('')}</div>`:''}`;
+      ${flags.map(e=>`<button class="item" data-act="edit" data-id="${esc(e.id)}"><span class="grow"><b class="ell" style="display:block">${esc(withAsset(title(e),e.asset))}</b><span class="tiny muted">${esc(e.flag)}</span></span><span class="muted">›</span></button>`).join('')}</div>`:''}`;
   }
-  main.innerHTML=topbar('設定','',gearBtn())+`<div class="stack"><div class="seg fill" role="tablist">${tabs.map(([k,l])=>`<button data-act="stab" data-v="${k}" aria-pressed="${setupTab===k}">${l}</button>`).join('')}</div>${body}</div>`;
+  main.innerHTML=topbar('設定','',gearBtn())+`<div class="stack"><div class="seg fill" role="tablist">${tabs.map(([k,l])=>`<button data-act="stab" data-v="${esc(k)}" aria-pressed="${esc(setupTab===k)}">${l}</button>`).join('')}</div>${body}</div>`;
   if(setupTab==='ledger')bindLedgerSettings();
   if(setupTab==='prefs'){bindPush();bindLock()}
   const bf=document.getElementById('bankfile');if(bf)bf.onchange=ev=>{const f=ev.target.files[0];ev.target.value='';if(f)bankImport(f)};
@@ -1427,7 +1432,7 @@ function setupEdit(el){
 // ok = {label,id}: the confirming button sits at the top right; layer 'pick' opens above another sheet
 function openSheet(t,html,mount,ok,layer){
   const pick=layer==='pick',r=document.getElementById(pick?'pickroot':'sheetroot'),close=pick?closePicker:closeSheet,sid=pick?'pscrim':'scrim';
-  r.innerHTML=`<div class="scrim" id="${sid}"><div class="sheet" role="dialog" aria-modal="true" aria-label="${esc(t)}"><div class="grab"></div><div class="sh"><button class="btn sm ghost" data-close>取消</button><h3>${esc(t)}</h3>${ok?`<button class="btn sm primary" id="${ok.id}">${esc(ok.label)}</button>`:'<span style="width:58px"></span>'}</div>${html}</div></div>`;
+  r.innerHTML=`<div class="scrim" id="${esc(sid)}"><div class="sheet" role="dialog" aria-modal="true" aria-label="${esc(t)}"><div class="grab"></div><div class="sh"><button class="btn sm ghost" data-close>取消</button><h3>${esc(t)}</h3>${ok?`<button class="btn sm primary" id="${esc(ok.id)}">${esc(ok.label)}</button>`:'<span style="width:58px"></span>'}</div>${html}</div></div>`;
   r.querySelector('#'+sid).addEventListener('click',ev=>{if(ev.target.id===sid)close()});
   r.querySelector('[data-close]').onclick=close;
   mount&&mount(r);
@@ -1565,7 +1570,7 @@ async function readReceipt(f){
 const RC_MAX=10;
 function rcList(e){return e?.files?.length?e.files:e?.receipt?[{k:e.id,name:e.receipt.name||'收據',type:e.receipt.type||''}]:[]}
 function rcChip(r,i,edit){const pdf=r.type==='application/pdf';
-  return `<span class="rcchip"><button type="button" class="rcv" data-rv="${i}">${r.data&&!pdf?`<img src="${r.data}" alt="">`:`<span class="rci">${isvg(pdf?'doc':'camera')}</span>`}<span class="rcn">${esc(pdf?r.name:`照片 ${i+1}`)}</span></button>${edit?`<button type="button" class="rcx" data-rx="${i}" aria-label="移除">×</button>`:''}</span>`}
+  return `<span class="rcchip"><button type="button" class="rcv" data-rv="${esc(i)}">${safeImg(r.data)&&!pdf?`<img src="${esc(safeImg(r.data))}" alt="">`:`<span class="rci">${isvg(pdf?'doc':'camera')}</span>`}<span class="rcn">${esc(pdf?r.name:`照片 ${i+1}`)}</span></button>${edit?`<button type="button" class="rcx" data-rx="${esc(i)}" aria-label="移除">×</button>`:''}</span>`}
 // list: attachments (saved ones are fetched; unsaved ones carry their data); swipe or ‹ › to move between them
 async function showReceipt(list,at=0){
   if(typeof list==='string')list=[{k:list}];
@@ -1576,9 +1581,10 @@ async function showReceipt(list,at=0){
       const it=list[i];body.innerHTML='<div class="spin"></div>';
       try{const r=it.data?it:(cache[it.k]??=await B.getReceipt(it.k));if(list[i]!==it)return;
         if(!r){body.innerHTML='<div class="empty">找不到這個附件</div>';return}
-        if(r.type==='application/pdf'){const bin=atob(r.data.split(',')[1]),u=new Uint8Array(bin.length);for(let j=0;j<bin.length;j++)u[j]=bin.charCodeAt(j);
-          const url=URL.createObjectURL(new Blob([u],{type:'application/pdf'}));body.innerHTML=`<div class="stack" style="align-items:center;padding:24px 0"><div>${esc(r.name)}</div><a class="btn primary" href="${url}" target="_blank" rel="noopener">打開 PDF</a></div>`}
-        else body.innerHTML=`<div class="receipt"><img src="${r.data}" alt="收據"></div>`;
+        if(r.type==='application/pdf'){if(!safePdf(r.data)){body.innerHTML='<div class="empty">這個附件的格式不對，沒辦法顯示</div>';return}const bin=atob(r.data.split(',')[1]),u=new Uint8Array(bin.length);for(let j=0;j<bin.length;j++)u[j]=bin.charCodeAt(j);
+          const url=URL.createObjectURL(new Blob([u],{type:'application/pdf'}));body.innerHTML=`<div class="stack" style="align-items:center;padding:24px 0"><div>${esc(r.name)}</div><a class="btn primary" href="${esc(url)}" target="_blank" rel="noopener">打開 PDF</a></div>`}
+        else if(safeImg(r.data))body.innerHTML=`<div class="receipt"><img src="${esc(safeImg(r.data))}" alt="收據"></div>`;
+        else body.innerHTML='<div class="empty">這個附件的格式不對，沒辦法顯示</div>';
       }catch(e){body.innerHTML=`<div class="empty">讀取失敗：${esc(e.message)}</div>`}};
     const step=d=>{if(list.length<2)return;i=(i+d+list.length)%list.length;show()};
     const p=root.querySelector('#rcp'),n=root.querySelector('#rcn');if(p){p.onclick=()=>step(-1);n.onclick=()=>step(1)}
@@ -1601,16 +1607,16 @@ function billForm(b){
   openSheet(isNew?'新增固定帳單':'編輯固定帳單',`<div class="form"><div class="fgroup">
     <div class="f"><label for="bs">類別</label><select id="bs" data-layout="grid" data-title="選擇類別">${subOptions(b.sub)}</select></div>
     <div class="f"><label for="ba">資產</label><select id="ba" data-title="選擇資產">${assetOptions(b.asset)}</select></div>
-    <div class="f"><label for="bc">週期</label><select id="bc">${Object.entries(CYC).filter(([k])=>k!=='once').map(([k,[l]])=>`<option value="${k}"${b.cycle===k?' selected':''}>${l}</option>`).join('')}</select></div>
+    <div class="f"><label for="bc">週期</label><select id="bc">${Object.entries(CYC).filter(([k])=>k!=='once').map(([k,[l]])=>`<option value="${esc(k)}"${b.cycle===k?' selected':''}>${l}</option>`).join('')}</select></div>
     <div class="f"><label for="bm">付費方式</label><select id="bm"><option value="pre"${b.mode==='pre'?' selected':''}>預付（先付錢再使用）</option><option value="post"${b.mode==='post'?' selected':''}>後付（用完才收帳單）</option></select></div>
-    <div class="f"><label for="bl">提前幾天提醒</label><input id="bl" type="number" inputmode="numeric" value="${b.lead}"></div></div>
+    <div class="f"><label for="bl">提前幾天提醒</label><input id="bl" type="number" inputmode="numeric" value="${esc(b.lead)}"></div></div>
     <div class="hint">下次繳費日會用這個資產、這個類別最近一次付款的日期加上週期來推算。</div>
     ${billForecastBlock(b,isNew)}
     <div class="fgroup">
-      <div class="f"><label for="bman">預估金額</label><span class="inline" style="margin-left:auto">${cur()[1]}<input id="bman" type="number" inputmode="decimal" value="${+b.manual||''}" placeholder="自動" style="width:110px;text-align:right"></span></div>
-      <div class="f"><label for="binit">初始預算</label><span class="inline" style="margin-left:auto">${cur()[1]}<input id="binit" type="number" inputmode="decimal" value="${+b.init||''}" placeholder="沒有資料時用" style="width:130px;text-align:right"></span></div>
-      <div class="f"><label for="bfirst">第一次繳費日</label><input id="bfirst" type="date" value="${b.first||''}"></div>
-      <div class="f"><label>列入預算</label><div class="seg" style="margin-left:auto"><button type="button" data-inb="1" aria-pressed="${b.inBudget!==false}">列入</button><button type="button" data-inb="0" aria-pressed="${b.inBudget===false}">不列入</button></div></div></div>
+      <div class="f"><label for="bman">預估金額</label><span class="inline" style="margin-left:auto">${cur()[1]}<input id="bman" type="number" inputmode="decimal" value="${esc(+b.manual||'')}" placeholder="自動" style="width:110px;text-align:right"></span></div>
+      <div class="f"><label for="binit">初始預算</label><span class="inline" style="margin-left:auto">${cur()[1]}<input id="binit" type="number" inputmode="decimal" value="${esc(+b.init||'')}" placeholder="沒有資料時用" style="width:130px;text-align:right"></span></div>
+      <div class="f"><label for="bfirst">第一次繳費日</label><input id="bfirst" type="date" value="${esc(b.first||'')}"></div>
+      <div class="f"><label>列入預算</label><div class="seg" style="margin-left:auto"><button type="button" data-inb="1" aria-pressed="${esc(b.inBudget!==false)}">列入</button><button type="button" data-inb="0" aria-pressed="${esc(b.inBudget===false)}">不列入</button></div></div></div>
     <div class="hint">「預估金額」留空就自動計算；填了就一律用你填的。「初始預算」和「第一次繳費日」是給還沒有任何實際帳單的時候用。</div>
     ${isNew?'':'<div id="bdelwrap"><button class="btn danger" style="width:100%" id="bdel">刪除這個固定帳單</button></div>'}</div>`,root=>{
     const $=q=>root.querySelector(q);
@@ -1629,8 +1635,8 @@ function assetForm(a,folderId){
     <div class="f"><label>圖示</label><button type="button" class="fsel" id="aicon" style="flex:1;justify-content:flex-end">${assetIcon(a.kind,true)}<span>換圖示</span>${CHEV}</button></div>
     <div class="f"><label for="aname">名稱</label><input id="aname" type="text" value="${esc(a.name)}" placeholder="例如：我的公寓、Mazda CX-8"></div>
     <div class="f"><label for="anick">暱稱</label><input id="anick" type="text" value="${esc(a.nick||'')}" placeholder="選填"></div>
-    <div class="f"><label for="afold">分組</label><select id="afold" data-title="選擇分組">${S.folders.map(f=>`<option value="${f.id}"${f.id===a.folder?' selected':''}>${esc(f.name)}</option>`).join('')}</select></div>
-    ${isNew?'':`<div class="f"><label>狀態</label><div class="seg" style="margin-left:auto"><button type="button" data-arch="0" aria-pressed="${!a.archived}">使用中</button><button type="button" data-arch="1" aria-pressed="${!!a.archived}">封存</button></div></div>`}</div>
+    <div class="f"><label for="afold">分組</label><select id="afold" data-title="選擇分組">${S.folders.map(f=>`<option value="${esc(f.id)}"${f.id===a.folder?' selected':''}>${esc(f.name)}</option>`).join('')}</select></div>
+    ${isNew?'':`<div class="f"><label>狀態</label><div class="seg" style="margin-left:auto"><button type="button" data-arch="0" aria-pressed="${esc(!a.archived)}">使用中</button><button type="button" data-arch="1" aria-pressed="${esc(!!a.archived)}">封存</button></div></div>`}</div>
     <div class="hint">房子、公寓、土地、店面、公司這類地點，列表裡會顯示暱稱，不會顯示完整地址。封存的資產記帳時不會出現，但舊紀錄會保留。</div>
     ${isNew?'':'<button class="btn danger" id="adelbtn">刪除這個資產</button>'}</div>`,root=>{
     const $=q=>root.querySelector(q);
@@ -1665,12 +1671,12 @@ function catForm(c){
   const others=isNew?[]:S.cats.filter(x=>x!==c&&(x.kind==='in')===(c.kind==='in'));
   openSheet(isNew?'新增大類':'編輯大類',`<div class="form"><div class="fgroup">
     <div class="f"><label>圖示</label><button type="button" class="fsel" id="cicon">${face()}</button></div>
-    <div class="f col"><label>顏色</label><div class="swatches" id="ccol">${COLORS.map(k=>`<button type="button" class="sw" data-col="${k}" style="--k:var(--k-${k})" aria-pressed="${col()===k}" aria-label="顏色 ${k}"></button>`).join('')}</div></div>
+    <div class="f col"><label>顏色</label><div class="swatches" id="ccol">${COLORS.map(k=>`<button type="button" class="sw" data-col="${esc(k)}" style="--k:var(--k-${esc(k)})" aria-pressed="${esc(col()===k)}" aria-label="顏色 ${k}"></button>`).join('')}</div></div>
     <div class="f"><label for="cname">名稱</label><input id="cname" type="text" value="${esc(c?.name||'')}" placeholder="例如：寵物、旅行、兼職收入"></div>
-    <div class="f"><label>類型</label><div class="seg" style="margin-left:auto">${[['out','支出'],['in','收入']].map(([k,l])=>`<button type="button" data-ck="${k}" aria-pressed="${kind===k}">${l}</button>`).join('')}</div></div></div>
+    <div class="f"><label>類型</label><div class="seg" style="margin-left:auto">${[['out','支出'],['in','收入']].map(([k,l])=>`<button type="button" data-ck="${esc(k)}" aria-pressed="${esc(kind===k)}">${l}</button>`).join('')}</div></div></div>
     ${used?`<div class="hint">這個大類有 ${used} 筆紀錄。改成${kind==='in'?'支出':'收入'}的話，這些紀錄也會一起變成${kind==='in'?'支出':'收入'}。</div>`:''}
     ${c?.subs.length>1?'<button class="btn ghost" id="csort">調整小類順序</button>':''}
-    ${others.length&&c.subs.length?`<div class="fgroup"><div class="f"><label for="cmto">合併到</label><select id="cmto" data-title="併進哪個大類">${others.map(x=>`<option value="${x.id}" data-cat="${x.id}">${esc(x.name)}</option>`).join('')}</select></div></div>
+    ${others.length&&c.subs.length?`<div class="fgroup"><div class="f"><label for="cmto">合併到</label><select id="cmto" data-title="併進哪個大類">${others.map(x=>`<option value="${esc(x.id)}" data-cat="${esc(x.id)}">${esc(x.name)}</option>`).join('')}</select></div></div>
     <button class="btn ghost" id="cmerge">把 ${c.subs.length} 個小類併進去，並移除「${esc(c.name)}」</button>
     <div class="hint">紀錄和固定帳單都會保留，只是改成屬於另一個大類。按錯可以馬上復原。</div>`:''}
     ${isNew?'':c.subs.length?`<div class="hint">這個大類裡還有 ${c.subs.length} 個小類，先把小類刪除、搬到別的大類，或用上面的「合併」，才能刪除這個大類。</div>`:'<button class="btn danger" id="cdel">刪除這個大類</button>'}</div>`,root=>{
@@ -1696,8 +1702,8 @@ function subForm(subId,catId){
   openSheet(isNew?'新增小類':'編輯小類',`<div class="form"><div class="fgroup">
     <div class="f"><label>圖示</label><button type="button" class="fsel" id="sicon">${face()}</button></div>
     <div class="f"><label for="sname">名稱</label><input id="sname" type="text" value="${esc(sub.name)}" placeholder="例如：保母、健身房"></div>
-    <div class="f"><label for="scat">大類</label><select id="scat" data-title="放在哪個大類">${S.cats.map(c=>`<option value="${c.id}" data-cat="${c.id}"${c.id===home.id?' selected':''}>${esc(c.name)}</option>`).join('')}</select></div>
-    <div class="f"><label class="grow" style="width:auto">使用期間<span class="tiny muted" style="display:block;font-weight:400">記這類帳時可以填「用了哪段時間」，例如電費 3/1–3/31</span></label><div class="seg" id="sper"><button type="button" data-per="1" aria-pressed="${per}">要</button><button type="button" data-per="0" aria-pressed="${!per}">不要</button></div></div></div>
+    <div class="f"><label for="scat">大類</label><select id="scat" data-title="放在哪個大類">${S.cats.map(c=>`<option value="${esc(c.id)}" data-cat="${esc(c.id)}"${c.id===home.id?' selected':''}>${esc(c.name)}</option>`).join('')}</select></div>
+    <div class="f"><label class="grow" style="width:auto">使用期間<span class="tiny muted" style="display:block;font-weight:400">記這類帳時可以填「用了哪段時間」，例如電費 3/1–3/31</span></label><div class="seg" id="sper"><button type="button" data-per="1" aria-pressed="${esc(per)}">要</button><button type="button" data-per="0" aria-pressed="${esc(!per)}">不要</button></div></div></div>
     <div class="hint">按月、按季付的帳單（水電、保險、房租、訂閱、保母、健身房…）建議選「要」，圖表就能把金額平均分到它涵蓋的月份。</div>
     ${isNew?'':used?`<div class="hint">有 ${used} 筆開銷用這個小類，所以不能刪除；可以改名或搬到別的大類。</div>`:'<button class="btn danger" id="sdel">刪除這個小類</button>'}</div>`,root=>{
     const $=q=>root.querySelector(q);
@@ -1716,7 +1722,7 @@ function subForm(subId,catId){
 function itemForm(key,idx){
   const isNew=idx==null, old=isNew?'':S[key][idx], what=key==='methods'?'付款方式':'自訂欄位';
   openSheet((isNew?'新增':'編輯')+what,`<div class="form"><div class="fgroup">
-    <div class="f"><label for="iname">名稱</label><input id="iname" type="text" value="${esc(old)}" placeholder="${key==='methods'?'例如：信用卡 Credit Card':'例如：發票號碼'}"></div></div>
+    <div class="f"><label for="iname">名稱</label><input id="iname" type="text" value="${esc(old)}" placeholder="${esc(key==='methods'?'例如：信用卡 Credit Card':'例如：發票號碼')}"></div></div>
     ${isNew?'':'<button class="btn danger" id="idel">刪除</button>'}</div>`,root=>{
     const $=q=>root.querySelector(q);
     $('#isave').onclick=()=>{const v=$('#iname').value.trim();if(!v){toast('請輸入名稱');return}
@@ -1741,13 +1747,13 @@ function budgetExport(){
       months:sp.months.map(x=>({m:x.m.replace('-','/'),out:r2x(x.out),inn:r2x(x.inn),bal:r2x(x.bal)}))}};
 }
 const r2x=n=>Math.round((+n||0)*100)/100;
-const xctx=()=>({assetShort,moveLabel,fyStart:fyStart(),ledgerName:LEDGER?.name||'',currencyCode:S.currency,budget:budgetExport(),S,CYC,NONE,NONE_LABEL,assetOf,subName,catOf,jarOf,title,timing,defaultConfig,uid,isIn,sv,cur:cur(),buyName:buyName()});
+const xctx=()=>({assetShort,moveLabel,fyStart:fyStart(),ledgerName:LEDGER?.name||'',currencyCode:S.currency,budget:budgetExport(),S,CYC,NONE,NONE_LABEL,assetOf,subName,catOf,jarOf,title,timing,defaultConfig,uid,isIn,sv,cur:cur(),buyName:buyName(),CFG_KEYS,receipts:B.allReceipts});
 // opts: {color: category colour key, def: icon used when nothing is picked}
 function iconPicker(current,onPick,opts={}){
-  const btn=k=>`<button type="button" class="ib" data-icon="${k}" aria-selected="${current===k}" aria-label="${esc(k.startsWith('u:')?(allIcons().find(i=>'u:'+i.id===k)?.name||''):k)}">${iconHTML(k)}</button>`;
+  const btn=k=>`<button type="button" class="ib" data-icon="${esc(k)}" aria-selected="${esc(current===k)}" aria-label="${esc(k.startsWith('u:')?(allIcons().find(i=>'u:'+i.id===k)?.name||''):k)}">${iconHTML(k)}</button>`;
   const mine=allIcons();
-  openSheet('選擇圖示',`<div class="ipk" style="${opts.color?`--k:var(--k-${opts.color})`:''}">
-    ${opts.def?`<button type="button" class="btn ghost ipdef" data-icon="" aria-pressed="${!current}"><span class="ib s">${iconHTML(opts.def)}</span>使用預設圖示</button>`:''}
+  openSheet('選擇圖示',`<div class="ipk" style="${esc(opts.color?`--k:var(--k-${opts.color})`:'')}">
+    ${opts.def?`<button type="button" class="btn ghost ipdef" data-icon="" aria-pressed="${esc(!current)}"><span class="ib s">${iconHTML(opts.def)}</span>使用預設圖示</button>`:''}
     ${opts.text?`<div class="ph">文字</div><div class="row" style="gap:8px"><span id="iptp"></span><input id="iptx" type="text" maxlength="4" placeholder="例如 CBA、國泰" value="${esc(current?.startsWith('t:')?current.slice(2):'')}" style="flex:1;min-width:0"><button type="button" class="btn sm primary" id="iptok">使用</button></div>`:''}
     <label class="btn ghost" style="margin-top:12px;width:100%"><input type="file" id="icup0" accept="image/*" hidden>＋ 從相簿上傳</label>
     ${mine.length?`<div class="ph">我的圖示</div><div class="igrid">${mine.map(ic=>btn('u:'+ic.id)).join('')}</div>`:''}
@@ -1792,11 +1798,12 @@ function clearAllForm(del){
   const WORD=del?'刪除':'清除';let keep=!del;
   const what=()=>keep?`・${S.expenses.length} 筆收支和它們的收據<br>・${S.moves.length} 筆存錢罐的存入／取出／互轉<br><span style="color:var(--accent)">保留：類別、資產、存錢罐、固定帳單、圖示和設定</span>`
     :`・${S.expenses.length} 筆收支和它們的收據<br>・${S.jars.length} 個存錢罐和 ${S.moves.length} 筆存入／取出<br>・${S.assets.length} 個資產、類別、固定帳單、自己的圖示和所有設定`;
+  const what2=()=>`${what()}<br>・所有留言${trashItems().length?`和 ${trashItems().length} 筆「最近刪除」的紀錄`:''}`;
   openSheet(del?'刪除這本帳本':'清除這本帳本的資料',`<div class="form">
     ${!del&&(S.bankImports||[]).some(i=>!i.undone)?'<div class="proto" style="text-align:left">如果只是銀行明細匯入錯了，不用清除帳本：到「設定 → 帳號 → 匯入紀錄」把那次匯入整批移除，再重新匯入就好。<div style="margin-top:8px"><button class="btn sm" id="cimp">打開匯入紀錄</button></div></div>':''}
     ${del?'':`<div class="seg wrap" id="ckeep"><button type="button" data-v="1" aria-pressed="true">只清除紀錄</button><button type="button" data-v="0" aria-pressed="false">全部清除（連類別和設定）</button></div>`}
-    <div class="card pad stack" style="gap:8px"><b>這會永久刪除：</b><div class="small muted" id="cwhat">${what()}</div>
-      <div class="small" style="color:var(--neg)">刪除後沒辦法復原。建議先匯出一份 Excel 備份，之後還可以匯入還原。</div>
+    <div class="card pad stack" style="gap:8px"><b>這會永久刪除：</b><div class="small muted" id="cwhat">${what2()}</div>
+      <div class="small" style="color:var(--neg)">刪除後沒辦法復原。按下按鈕後會先<b>自動下載一份完整備份</b>，之後可以用「匯入」還原。</div>
       <div><button class="btn sm" id="cbak">先匯出 Excel 備份</button></div></div>
     <div class="fgroup"><div class="f"><label for="cword">確認</label><input id="cword" type="text" autocomplete="off" placeholder="請輸入「${WORD}」"></div></div>
     ${del&&Object.keys(LEDGER?.members||{}).length>1?'<div class="hint">分享給別人的也會一起消失，他們就看不到這本帳本了。</div>':''}
@@ -1804,11 +1811,14 @@ function clearAllForm(del){
     const w=root.querySelector('#cword'),go=root.querySelector('#cgo');
     root.querySelector('#cbak').onclick=()=>doExport();
     const ci=root.querySelector('#cimp');if(ci)ci.onclick=()=>importsSheet();
-    root.querySelectorAll('#ckeep [data-v]').forEach(b=>b.onclick=()=>{keep=b.dataset.v==='1';root.querySelectorAll('#ckeep [data-v]').forEach(x=>x.setAttribute('aria-pressed',x===b));root.querySelector('#cwhat').innerHTML=what()});
+    root.querySelectorAll('#ckeep [data-v]').forEach(b=>b.onclick=()=>{keep=b.dataset.v==='1';root.querySelectorAll('#ckeep [data-v]').forEach(x=>x.setAttribute('aria-pressed',x===b));root.querySelector('#cwhat').innerHTML=what2()});
     w.oninput=()=>{go.disabled=w.value.trim()!==WORD};
-    go.onclick=async()=>{if(w.value.trim()!==WORD)return;go.disabled=true;go.textContent='清除中…';
+    go.onclick=async()=>{if(w.value.trim()!==WORD)return;go.disabled=true;go.textContent='正在下載備份…';
+      if(!await safetyBackup(WORD)){go.disabled=false;go.textContent=del?'永久刪除這本帳本':'永久清除所有資料';
+        go.insertAdjacentHTML('beforebegin','<div class="proto" style="text-align:left">自動備份沒有成功，所以沒有'+WORD+'，帳本沒有變動。請檢查網路後再試一次。</div>');return}
+      go.textContent=WORD+'中…';
       try{if(del){const name=LEDGER?.name;await B.deleteLedger();closeSheet();toast(`已刪除「${name}」`)}else{await B.clearAll(keep);if(keep){S.bankImports=[];saveCfg()}closeSheet();toast(keep?'已清除所有紀錄，類別和設定都還在':'已清除所有資料')}}
-      catch(e){go.disabled=false;go.textContent=del?'永久刪除這本帳本':'永久清除所有資料';toast('沒有成功：'+(e.code||e.message))}};
+      catch(e){go.disabled=false;go.textContent=del?'永久刪除這本帳本':'永久清除所有資料';toast('沒有成功：'+(e.code||e.message)+'。剛剛下載的備份可以用「匯入」還原')}};
   });
 }
 function passwordForm(){
@@ -1830,7 +1840,7 @@ const backupText=()=>S.lastBackup?`上次備份：${backupDays()===0?'今天':ba
 async function cloudBackup(){
   const name=`${LEDGER?.name||'Biledger'}_完整帳本_${TODAY}.xlsx`;
   openSheet('備份到 iCloud',`<div class="stack" style="align-items:center;text-align:center;gap:12px" id="cbw"><div class="spin"></div><div class="small muted">正在產生備份…</div></div>`);
-  let file;try{const blob=await exportWorkbook(xctx());file=new File([blob],name,{type:blob.type||'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})}
+  let file,X=xctx();try{const blob=await exportWorkbook(X);file=new File([blob],name,{type:blob.type||'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})}
   catch(e){console.error(e);closeSheet();toast('備份失敗：'+e.message);return}
   const w=document.getElementById('cbw');if(!w)return;
   const canShare=!!navigator.canShare?.({files:[file]});
@@ -1838,29 +1848,49 @@ async function cloudBackup(){
   w.innerHTML=`<span class="dot big">${ICON.in}</span><div class="small"><b>${esc(name)}</b></div>
     <div class="small muted">${canShare?'按下面的按鈕，選「<b>儲存到檔案</b>」→「<b>iCloud 雲碟</b>」→ 儲存。':'這台裝置不能直接存到 iCloud，會下載到「下載項目」。Mac 可以把它拖到 iCloud 雲碟。'}</div>
     <button class="btn primary" id="cbgo" style="width:100%">${canShare?'存到 iCloud':'下載'}</button>
+    ${X.backupInfo?.omitted?`<div class="proto" style="text-align:left">${rcOmitText(X.backupInfo)}</div>`:''}
     <div class="tiny muted">還原：設定 → 帳號 → 匯入 Excel，從「檔案」選這個備份。</div>`;
   w.querySelector('#cbgo').onclick=async()=>{
     if(canShare){try{await navigator.share({files:[file],title:name});done();closeSheet();toast('已備份')}catch(e){if(e.name!=='AbortError')toast('沒有成功：'+e.message)}}
     else{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([file],{type:file.type}));a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},4000);done();closeSheet()}};
 }
+const saveBlob=(blob,name)=>{const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},4000)};
+const rcOmitText=i=>`<b>這份備份不含收據</b>（${esc(i.why)}）。其他資料（紀錄、設定、留言、圖示、最近刪除）都在裡面。收據還在雲端，匯入這份備份不會刪掉它們。`;
 async function doExport(){
   toast('正在產生 Excel…');
-  try{const blob=await exportWorkbook(xctx());if(canEdit()){S.lastBackup=Date.now();saveCfg();if(tab==='setup')renderSetup()}
-    const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=`${LEDGER?.name||'Biledger'}_完整帳本_${TODAY}.xlsx`;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},4000)}
+  try{const X=xctx(),blob=await exportWorkbook(X);if(canEdit()){S.lastBackup=Date.now();saveCfg();if(tab==='setup')renderSetup()}
+    saveBlob(blob,`${LEDGER?.name||'Biledger'}_完整帳本_${TODAY}.xlsx`);
+    if(X.backupInfo?.omitted)openSheet('備份不含收據',`<div class="stack"><div class="small">${rcOmitText(X.backupInfo)}</div></div>`)}
   catch(e){console.error(e);toast('匯出失敗：'+e.message)}
+}
+// before an import or a clear replaces this ledger, a backup of what is there now is downloaded first,
+// so it can be put back with 匯入 if something goes wrong halfway (these steps are not all-or-nothing)
+async function safetyBackup(what){
+  try{const blob=await exportWorkbook(xctx());const t=new Date();
+    saveBlob(blob,`${LEDGER?.name||'Biledger'}_${what}前備份_${TODAY}_${String(t.getHours()).padStart(2,'0')}${String(t.getMinutes()).padStart(2,'0')}.xlsx`);return true}
+  catch(e){console.error(e);toast(`自動備份失敗，所以沒有${what}：`+e.message);return false}
 }
 async function importFlow(file,wrap,createName){
   wrap.innerHTML='<div class="spin"></div>';
   let d;try{d=await parseWorkbook(file,xctx())}catch(e){console.error(e);wrap.innerHTML=`<div class="proto">讀不懂這個檔案：${esc(e.message)}</div>`;return}
   const hasData=!createName&&(S.expenses.length||S.moves.length);
-  wrap.innerHTML=`<div class="stack" style="gap:8px"><div class="small">找到 <b>${d.expenses.length}</b> 筆開銷、<b>${d.moves.length}</b> 筆存錢罐存入／調整、<b>${d.cfg.assets.length}</b> 個資產${d.backup?'（完整備份）':''}。</div>
-    ${hasData?'<div class="proto">匯入會<b>取代</b>目前雲端上的所有開銷、存錢罐和設定。收據照片會保留。</div>':''}
+  const full=d.backup&&d.full;
+  wrap.innerHTML=`<div class="stack" style="gap:8px"><div class="small">找到 <b>${d.expenses.length}</b> 筆收支、<b>${d.moves.length}</b> 筆存錢罐存入／取出、<b>${d.cfg.assets.length}</b> 個資產${full?`、${d.comments.length} 則留言、${d.trash.length+d.movesTrash.length} 筆最近刪除、${d.receipts.length} 個收據`:''}${d.backup?(d.receiptsOmitted?'（備份，不含收據）':'（完整備份）'):''}。</div>
+    ${d.skipped||d.skippedOther?`<div class="proto" style="text-align:left">有 ${d.skipped?`<b>${d.skipped}</b> 筆紀錄`:''}${d.skipped&&d.skippedOther?'、':''}${d.skippedOther?`<b>${d.skippedOther}</b> 個留言／圖示／收據`:''}格式不對（金額、日期或編號有問題），會略過不匯入。</div>`:''}
+    ${hasData?`<div class="proto" style="text-align:left">匯入會<b>取代</b>目前雲端上的收支、存錢罐紀錄和設定。<br>${full?'留言和「最近刪除」會換成備份檔裡的，目前有、備份裡沒有的會<b>被刪除</b>。':'<b>所有留言和「最近刪除」的紀錄都會被刪除</b>（這個檔案裡沒有它們）。'}<br>收據和自訂圖示會保留。開始前會<b>自動下載一份目前帳本的備份</b>，萬一出錯可以用它還原。</div>`:''}
     <div class="inline"><button class="btn sm" id="imno">取消</button><button class="btn sm ${hasData?'danger':'primary'}" id="imyes">${hasData?'取代並匯入':'匯入'}</button></div></div>`;
   wrap.querySelector('#imno').onclick=()=>{wrap.innerHTML=''};
   wrap.querySelector('#imyes').onclick=async()=>{wrap.innerHTML='<div class="spin"></div><div class="tiny muted" style="text-align:center">匯入中…</div>';
+    if(hasData&&!await safetyBackup('匯入')){wrap.innerHTML='';openSheet('沒有匯入','<div class="stack"><div class="proto" style="text-align:left">自動備份沒有成功，所以沒有匯入，帳本沒有變動。</div></div>');return}
+    let started=false;
     try{if(createName){const id=await B.createLedger(createName,clean(d.cfg));openLedger(id,'owner')}
-      await B.replaceAll(clean(d.cfg),clean(d.expenses),clean(d.moves));toast('匯入完成');go('home')}
-    catch(e){console.error(e);wrap.innerHTML=`<div class="proto">匯入失敗：${esc(e.code||e.message)}</div>`}};
+      started=true;
+      const extra=d.backup?{trash:clean(d.trash||[]),movesTrash:clean(d.movesTrash||[]),icons:clean(d.icons||[]),receipts:d.receipts||[],...(d.full?{comments:clean(d.comments)}:{})}:{};
+      const r=await B.replaceAll(clean(d.cfg),clean(d.expenses),clean(d.moves),extra);
+      toast(r?.commentsFailed?`匯入完成，有 ${r.commentsFailed} 則別人的留言沒辦法還原`:'匯入完成');go('home')}
+    catch(e){console.error(e);wrap.innerHTML='';
+      // shown in its own sheet: the page under it redraws as the cloud updates, which would wipe a message left in wrap
+      openSheet('匯入沒有完成',`<div class="stack"><div class="proto" style="text-align:left">匯入沒有完成：${esc(e.code||e.message)}${started&&hasData?'<br><br>帳本可能只更新了一部分（舊的紀錄都還在，可能多了一些新的）。剛剛自動下載的「匯入前備份」可以用「匯入」還原成匯入前的樣子。':''}</div></div>`)}};
 }
 
 /* ---------- selector buttons + picker sheet (replace the browser's dropdowns) ---------- */
@@ -1880,8 +1910,8 @@ function openPicker(sel){
   const grid=sel.dataset.layout==='grid', parts=[];
   [...sel.children].forEach(n=>{if(n.tagName==='OPTGROUP')parts.push({head:n.label,opts:[...n.children]});else{const last=parts.at(-1);if(last&&!last.head)last.opts.push(n);else parts.push({opts:[n]})}});
   const row=o=>{const kid=o.textContent.startsWith('　└ '),grp=/^[cf]:/.test(o.value);
-    return `<button class="po${kid?' kid':''}${grp?' grp':''}" data-i="${o.index}" role="option" aria-selected="${o.selected}">${kid?'':optVisual(o)}<span class="lbl">${esc(optText(o))}</span>${o.selected?OKMARK:''}</button>`};
-  const tile=o=>`<button class="pt" data-i="${o.index}" role="option" aria-selected="${o.selected}" style="${o.dataset.cat?`--k:var(--k-${catColor(o.dataset.cat)})`:''}">${optVisual(o)}<span>${esc(optText(o))}</span></button>`;
+    return `<button class="po${kid?' kid':''}${grp?' grp':''}" data-i="${esc(o.index)}" role="option" aria-selected="${esc(o.selected)}">${kid?'':optVisual(o)}<span class="lbl">${esc(optText(o))}</span>${o.selected?OKMARK:''}</button>`};
+  const tile=o=>`<button class="pt" data-i="${esc(o.index)}" role="option" aria-selected="${esc(o.selected)}" style="${esc(o.dataset.cat?`--k:var(--k-${catColor(o.dataset.cat)})`:'')}">${optVisual(o)}<span>${esc(optText(o))}</span></button>`;
   const body=parts.map(p=>(p.head?`<div class="ph">${esc(p.head)}</div>`:'')+(grid?`<div class="pgrid">${p.opts.map(tile).join('')}</div>`:`<div class="plist">${p.opts.map(row).join('')}</div>`)).join('');
   const search=!grid&&sel.options.length>12?'<input class="search psearch" type="search" placeholder="搜尋…" aria-label="搜尋選項">':'';
   const root=document.getElementById('pickroot');
@@ -1906,9 +1936,9 @@ const memberName=uid=>{const n=LEDGER?.names?.[uid];return n?.name||n?.email||'�
 function ledgerSheet(){
   const unverified=USER?.email&&!USER.emailVerified;
   openSheet('帳本',`<div class="stack">
-    <div class="card list">${LEDGERS.map(l=>{const r=l.members?.[USER.uid];return `<button class="item" data-lid="${l.id}"><span class="cic" style="--k:var(--accent)">${ICON.jar}</span>
+    <div class="card list">${LEDGERS.map(l=>{const r=l.members?.[USER.uid];return `<button class="item" data-lid="${esc(l.id)}"><span class="cic" style="--k:var(--accent)">${ICON.jar}</span>
       <span class="grow"><span class="ell" style="display:block;font-weight:600">${esc(l.name)}</span><span class="tiny muted">${ROLE_LABEL[r]||''}${r==='owner'&&Object.keys(l.members||{}).length>1?'・已分享':''}</span></span>${l.id===LID?OKMARK:''}</button>`}).join('')}</div>
-    ${INVITES.length?`<div class="gh">別人分享給你的</div><div class="card list">${INVITES.map(l=>{const r=l.invites?.[B.emailKey(USER.email)];return `<div class="srow"><span class="grow"><b>${esc(l.name)}</b><span class="tiny muted" style="display:block">${esc(l.names?.[l.owner]?.name||'')} 邀請你・${ROLE_LABEL[r]||''}</span></span><button class="btn sm primary" data-accept="${l.id}" data-role="${r}">加入</button></div>`}).join('')}</div>`:''}
+    ${INVITES.length?`<div class="gh">別人分享給你的</div><div class="card list">${INVITES.map(l=>{const r=l.invites?.[B.emailKey(USER.email)];return `<div class="srow"><span class="grow"><b>${esc(l.name)}</b><span class="tiny muted" style="display:block">${esc(l.names?.[l.owner]?.name||'')} 邀請你・${ROLE_LABEL[r]||''}</span></span><button class="btn sm primary" data-accept="${esc(l.id)}" data-role="${esc(r)}">加入</button></div>`}).join('')}</div>`:''}
     ${unverified?`<div class="proto">你的 Email 還沒驗證。別人用 Email 分享帳本給你時，要先驗證才看得到。<div class="inline" style="margin-top:8px"><button class="btn sm" id="vsend">寄驗證信</button><button class="btn sm ghost" id="vdone">我已經驗證了</button></div></div>`:''}
     ${LEDGERS.length>1?'<button class="btn" id="lall">全部帳本總覽</button>':''}
     <button class="btn ghost" data-act="newledger">＋ 新增帳本</button></div>`,root=>{
@@ -1933,20 +1963,20 @@ function newLedgerForm(first){
 }
 function ledgerSettings(){
   const all=`<div class="card"><div class="srow"><b class="grow">所有帳本</b><button class="btn sm ghost" data-act="newledger2">＋ 新增帳本</button></div>
-    ${LEDGERS.map(l=>{const r=l.members?.[USER.uid],n=Object.keys(l.members||{}).length,inv=Object.keys(l.invites||{}).length;return `<button class="item" data-lid2="${l.id}"><span class="cic" style="--k:var(--accent)">${ICON.jar}</span>
+    ${LEDGERS.map(l=>{const r=l.members?.[USER.uid],n=Object.keys(l.members||{}).length,inv=Object.keys(l.invites||{}).length;return `<button class="item" data-lid2="${esc(l.id)}"><span class="cic" style="--k:var(--accent)">${ICON.jar}</span>
       <span class="grow"><span class="ell" style="display:block;font-weight:600">${esc(l.name)}${l.id===LID?' <span class="pill acc">目前</span>':''}</span><span class="tiny muted">${ROLE_LABEL[r]||''}・${n} 位成員${inv?`・${inv} 個邀請待接受`:''}</span></span>${l.id===LID?OKMARK:'<span class="faint">›</span>'}</button>`}).join('')}
-    ${INVITES.map(l=>{const r=l.invites?.[B.emailKey(USER.email)];return `<div class="srow"><span class="grow"><b>${esc(l.name)}</b><span class="tiny muted" style="display:block">${esc(l.names?.[l.owner]?.name||'')} 邀請你・${ROLE_LABEL[r]||''}</span></span><button class="btn sm primary" data-accept2="${l.id}" data-role="${r}">加入</button></div>`}).join('')}</div>
+    ${INVITES.map(l=>{const r=l.invites?.[B.emailKey(USER.email)];return `<div class="srow"><span class="grow"><b>${esc(l.name)}</b><span class="tiny muted" style="display:block">${esc(l.names?.[l.owner]?.name||'')} 邀請你・${ROLE_LABEL[r]||''}</span></span><button class="btn sm primary" data-accept2="${esc(l.id)}" data-role="${esc(r)}">加入</button></div>`}).join('')}</div>
     <div class="gh" style="padding-top:6px">目前的帳本</div>`;
   return all+ledgerSettingsCurrent();
 }
 function ledgerSettingsCurrent(){
   const L=LEDGER||{},members=Object.entries(L.members||{}).sort((a,b)=>(a[1]==='owner'?-1:0)-(b[1]==='owner'?-1:0)),invites=Object.entries(L.invites||{});
   return `<div class="card"><div class="srow"><span class="grow"><b>${esc(L.name||'')}</b><span class="tiny muted" style="display:block">你的權限：${ROLE_LABEL[ROLE]}</span></span>${isOwner()?'<button class="btn sm ghost" id="lrename">改名</button>':''}</div>
-      ${canEdit()?`<div class="srow"><span class="grow">貨幣</span><select class="sel" data-edit="currency" data-title="貨幣">${Object.entries(CUR).map(([k,[n,sym]])=>`<option value="${k}"${S.currency===k?' selected':''}>${n} ${k}（${sym}）</option>`).join('')}</select></div>
-      <div class="srow"><span class="grow">財年從幾月開始</span><select class="sel" data-edit="fy" data-title="財年從幾月開始">${[...Array(12)].map((_,i)=>`<option value="${i+1}"${fyStart()===i+1?' selected':''}>${i+1} 月${i===0?'（一般年度）':i===6?'（澳洲）':''}</option>`).join('')}</select></div>`:''}</div>
+      ${canEdit()?`<div class="srow"><span class="grow">貨幣</span><select class="sel" data-edit="currency" data-title="貨幣">${Object.entries(CUR).map(([k,[n,sym]])=>`<option value="${esc(k)}"${S.currency===k?' selected':''}>${n} ${k}（${sym}）</option>`).join('')}</select></div>
+      <div class="srow"><span class="grow">財年從幾月開始</span><select class="sel" data-edit="fy" data-title="財年從幾月開始">${[...Array(12)].map((_,i)=>`<option value="${esc(i+1)}"${fyStart()===i+1?' selected':''}>${i+1} 月${i===0?'（一般年度）':i===6?'（澳洲）':''}</option>`).join('')}</select></div>`:''}</div>
     ${canEdit()?'<div class="hint">貨幣只改金額前面的符號，不會換算匯率。財年會影響「本財年」篩選、首頁的年度金額和 Excel 的年度統計。</div>':''}
     <div class="card"><div class="srow"><b class="grow">誰看得到這本帳本</b>${isOwner()?'<button class="btn sm primary" id="linvite">＋ 邀請</button>':''}</div>
-      ${members.map(([uid,r])=>`<${isOwner()&&r!=='owner'?`button class="item" data-member="${uid}"`:'div class="srow"'}><span class="grow"><span style="display:block;font-weight:600">${esc(memberName(uid))}${uid===USER?.uid?'（你）':''}</span><span class="tiny muted">${esc(L.names?.[uid]?.email||'')}</span></span><span class="pill${r==='owner'?' acc':''}">${ROLE_LABEL[r]}</span>${isOwner()&&r!=='owner'?'<span class="faint">›</span></button>':'</div>'}`).join('')}
+      ${members.map(([uid,r])=>`<${isOwner()&&r!=='owner'?`button class="item" data-member="${esc(uid)}"`:'div class="srow"'}><span class="grow"><span style="display:block;font-weight:600">${esc(memberName(uid))}${uid===USER?.uid?'（你）':''}</span><span class="tiny muted">${esc(L.names?.[uid]?.email||'')}</span></span><span class="pill${r==='owner'?' acc':''}">${ROLE_LABEL[r]}</span>${isOwner()&&r!=='owner'?'<span class="faint">›</span></button>':'</div>'}`).join('')}
       ${invites.map(([k,r])=>`<div class="srow"><span class="grow"><span style="display:block">${esc(B.keyEmail(k))}</span><span class="tiny muted">已邀請，等對方登入・${ROLE_LABEL[r]}</span></span>${isOwner()?`<button class="btn sm ghost" data-uninvite="${esc(k)}">取消</button>`:''}</div>`).join('')}</div>
     ${isOwner()?'<div class="hint">被邀請的人用那個 Email 登入 Biledger（Google 或 Email 加密碼都可以；用 Email 加密碼的話要先驗證 Email），按右上角的帳本名稱，就會看到邀請。</div>':''}
     ${isOwner()?`<div class="card pad stack" style="gap:8px;border-color:color-mix(in srgb,var(--neg) 35%,var(--line))"><b style="color:var(--neg)">危險區域</b>
@@ -1968,7 +1998,7 @@ function bindLedgerSettings(){
   if($('ldel'))$('ldel').onclick=()=>clearAllForm(true);
   if($('lleave'))$('lleave').onclick=()=>confirmIn($('lleavewrap'),async()=>{try{await B.leaveLedger(LID);toast('已離開')}catch(e){toast('沒有成功：'+(e.code||e.message))}});
 }
-const roleSeg=(sel,id)=>`<div class="stack" style="gap:6px" id="${id}">${['viewer','commenter','editor'].map(r=>`<button type="button" class="item" data-r="${r}" style="border:1px solid ${sel===r?'var(--accent)':'var(--line)'};border-radius:12px"><span class="chk${sel===r?' on':''}" style="border-radius:50%">${sel===r?ICON.check:''}</span><span class="grow"><b>${ROLE_LABEL[r]}</b><span class="tiny muted" style="display:block">${ROLE_HINT[r]}</span></span></button>`).join('')}</div>`;
+const roleSeg=(sel,id)=>`<div class="stack" style="gap:6px" id="${esc(id)}">${['viewer','commenter','editor'].map(r=>`<button type="button" class="item" data-r="${esc(r)}" style="border:1px solid ${sel===r?'var(--accent)':'var(--line)'};border-radius:12px"><span class="chk${sel===r?' on':''}" style="border-radius:50%">${sel===r?ICON.check:''}</span><span class="grow"><b>${ROLE_LABEL[r]}</b><span class="tiny muted" style="display:block">${ROLE_HINT[r]}</span></span></button>`).join('')}</div>`;
 function bindRoleSeg(root,id,cb){root.querySelectorAll(`#${id} [data-r]`).forEach(b=>b.onclick=()=>{cb(b.dataset.r);const w=root.querySelector('#'+id);w.outerHTML=roleSeg(b.dataset.r,id);bindRoleSeg(root,id,cb)})}
 function inviteForm(){
   let role='viewer';
@@ -1994,10 +2024,10 @@ function memberForm(uid){
 const fmtTime=t=>{const d=new Date(t);return `${d.getMonth()+1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`};
 function threadHTML(expId){
   const list=(S.comments||[]).filter(c=>c.exp===expId).sort((a,b)=>a.at-b.at);
-  return list.map(c=>`<div class="cmt"><div class="row between"><b class="small">${esc(c.name||c.email||'')}</b><span class="tiny faint">${fmtTime(c.at)}${c.uid===USER?.uid||canEdit()?` <button class="xbtn" data-cdel="${c.id}" aria-label="刪除留言" style="display:inline-grid;width:24px;height:24px;vertical-align:middle">${ICON.trash}</button>`:''}</span></div><div class="selectable" style="white-space:pre-wrap">${esc(c.text)}</div></div>`).join('')||'<div class="tiny faint" style="padding:6px 2px">還沒有留言</div>';
+  return list.map(c=>`<div class="cmt"><div class="row between"><b class="small">${esc(c.name||c.email||'')}</b><span class="tiny faint">${fmtTime(c.at)}${c.uid===USER?.uid||canEdit()?` <button class="xbtn" data-cdel="${esc(c.id)}" aria-label="刪除留言" style="display:inline-grid;width:24px;height:24px;vertical-align:middle">${ICON.trash}</button>`:''}</span></div><div class="selectable" style="white-space:pre-wrap">${esc(c.text)}</div></div>`).join('')||'<div class="tiny faint" style="padding:6px 2px">還沒有留言</div>';
 }
 function commentsBlock(expId){
-  return `<div class="fgroup pad stack" style="gap:8px"><b class="small">留言</b><div id="cthread" data-exp="${expId}" class="stack" style="gap:8px">${threadHTML(expId)}</div>
+  return `<div class="fgroup pad stack" style="gap:8px"><b class="small">留言</b><div id="cthread" data-exp="${esc(expId)}" class="stack" style="gap:8px">${threadHTML(expId)}</div>
     ${canComment()?`<div class="row" style="align-items:flex-end"><textarea id="ctext" class="search" rows="1" placeholder="寫一則留言…" style="resize:vertical"></textarea><button type="button" class="btn sm primary" id="csend">送出</button></div>`:''}</div>`;
 }
 function bindComments(root,expId){
@@ -2125,7 +2155,7 @@ function bankApply(tb,m){
       if(m.sign!==undefined){const w=String(r[m.sign]||'').trim();a=Math.abs(a)*(SIGN_OUT.test(w)?-1:SIGN_IN.test(w)?1:Math.sign(a)||1)}
       else if(m.flip)a=-a}
     else a=Math.abs(bankNum(r[m.cre],m.dec)||0)-Math.abs(bankNum(r[m.deb],m.dec)||0);
-    const desc=[r[m.dsc],m.dsc2!==undefined?r[m.dsc2]:''].map(x=>(x||'').replace(/\s+/g,' ').trim()).filter((x,i,a)=>x&&a.indexOf(x)===i).join(' ｜ ');
+    const desc=[r[m.dsc],m.dsc2!==undefined?r[m.dsc2]:''].map(x=>(x||'').replace(/\s+/g,' ').trim()).filter((x,i,a)=>x&&a.indexOf(x)===i).join(' ｜ ').slice(0,1000);
     a=Math.round(a*100)/100;
     const base=`${date}|${a}|${desc.toLowerCase()}`,k=seen[base]=(seen[base]||0)+1;
     return {date,amount:a,desc,ref:base+'|'+k}}).filter(x=>x.date&&x.amount);
@@ -2195,7 +2225,7 @@ function importsSheet(){
   openSheet('匯入紀錄',`<div class="stack"><div class="hint">每次匯入銀行明細都會記在這裡。匯入錯了（選錯帳戶、類別亂掉），可以整批移除後重新匯入，不用清除帳本。移除的紀錄會放到「最近刪除」${TRASH_DAYS} 天。</div><div class="card" id="implist"></div></div>`,root=>{
     const draw=()=>{const L=list();root.querySelector('#implist').innerHTML=L.map(i=>{const n=S.expenses.filter(e=>e.imp===i.id).length+S.moves.filter(m=>m.imp===i.id).length;
       return `<div class="srow xrow"><span class="grow"><b>${esc(i.jar?jarOf(i.jar)?.name||'存錢罐':'不對應存錢罐')}・${slash(i.from)}–${slash(i.to)}</b><span class="tiny muted" style="display:block">${md(iso(new Date(i.at)))} 匯入${i.file?`・${esc(i.file)}`:''}・目前還有 ${n} 筆</span></span>
-        <span id="impw${i.id}">${n?`<button class="btn sm danger" data-undo="${i.id}">整批移除</button>`:''}</span></div>`}).join('')||'<div class="empty">還沒有匯入過</div>';
+        <span id="impw${esc(i.id)}">${n?`<button class="btn sm danger" data-undo="${esc(i.id)}">整批移除</button>`:''}</span></div>`}).join('')||'<div class="empty">還沒有匯入過</div>';
       root.querySelectorAll('[data-undo]').forEach(b=>b.onclick=()=>confirmIn(root.querySelector('#impw'+b.dataset.undo),()=>{undoImport(b.dataset.undo);draw()}));};
     draw();
   });
@@ -2214,10 +2244,10 @@ async function bankImport(file,jarHint){
   build();
   const subLabel=it=>it.sub==='__move'?'存錢罐轉帳':it.sub?subName(it.sub):'選類別';
   const colOpts=(sel,none)=>(none?`<option value=""${sel===undefined?' selected':''}>${none}</option>`:'')+[...Array(map.n).keys()].map(c=>{const h=tb.head?.[c],ex=tb.rows.find(r=>r[c])?.[c]||'';
-    return `<option value="${c}"${sel===c?' selected':''}>${esc(h?`${h}`:`第 ${c+1} 欄`)}${ex?`（例：${esc(String(ex).slice(0,18))}）`:''}</option>`}).join('');
+    return `<option value="${esc(c)}"${sel===c?' selected':''}>${esc(h?`${h}`:`第 ${c+1} 欄`)}${ex?`（例：${esc(String(ex).slice(0,18))}）`:''}</option>`}).join('');
   openSheet('匯入銀行明細',`<div class="stack">
     <div class="small muted">匯入到「<b>${esc(LEDGER?.name||'這本帳本')}</b>」帳本・${esc(file.name)}</div>
-    <div class="fgroup"><div class="f"><label for="bkjar">這是哪個帳戶</label><select id="bkjar" data-title="這份明細是哪個帳戶">${S.jars.map(j=>`<option value="${j.id}"${j.id===jar?' selected':''}>${esc(j.name)}</option>`).join('')}<option value=""${jar?'':' selected'}>不對應存錢罐</option></select></div></div>
+    <div class="fgroup"><div class="f"><label for="bkjar">這是哪個帳戶</label><select id="bkjar" data-title="這份明細是哪個帳戶">${S.jars.map(j=>`<option value="${esc(j.id)}"${j.id===jar?' selected':''}>${esc(j.name)}</option>`).join('')}<option value=""${jar?'':' selected'}>不對應存錢罐</option></select></div></div>
     <div class="hint" id="bklast"></div>
     <div class="hint">選這個銀行帳戶對應的存錢罐：支出會從罐子扣、收入存進罐子，罐子餘額就會跟銀行一致。標成「存錢罐轉帳」的是自己帳戶之間搬錢，不算收入或支出。</div>
     <details class="card adv" id="bkmapw"><summary class="srow"><b class="grow">檔案格式</b><span class="tiny muted" id="bkmaps"></span></summary><div class="pad stack" style="gap:10px;padding-top:0" id="bkmap"></div></details>
@@ -2238,15 +2268,15 @@ async function bankImport(file,jarHint){
           <div class="f"><label>日期</label><select data-m="dc" data-title="哪一欄是日期">${colOpts(map.dc,'（選一欄）')}</select></div>
           <div class="f"><label>說明</label><select data-m="dsc" data-title="哪一欄是說明">${colOpts(map.dsc,'（沒有）')}</select></div>
           <div class="f"><label>補充說明</label><select data-m="dsc2" data-title="哪一欄是補充說明">${colOpts(map.dsc2,'（沒有）')}</select></div>
-          <div class="f"><label>金額在</label><div class="seg" id="bktwo"><button type="button" data-v="0" aria-pressed="${!two}">同一欄</button><button type="button" data-v="1" aria-pressed="${two}">支出、收入分開</button></div></div>
+          <div class="f"><label>金額在</label><div class="seg" id="bktwo"><button type="button" data-v="0" aria-pressed="${esc(!two)}">同一欄</button><button type="button" data-v="1" aria-pressed="${esc(two)}">支出、收入分開</button></div></div>
           ${two?`<div class="f"><label>支出（提款）</label><select data-m="deb" data-title="哪一欄是支出">${colOpts(map.deb,'（選一欄）')}</select></div>
           <div class="f"><label>收入（存入）</label><select data-m="cre" data-title="哪一欄是收入">${colOpts(map.cre,'（選一欄）')}</select></div>`
           :`<div class="f"><label>金額</label><select data-m="amt" data-title="哪一欄是金額">${colOpts(map.amt,'（選一欄）')}</select></div>
           <div class="f"><label>收支標記</label><select data-m="sign" data-title="哪一欄寫著支出／收入（DR/CR、借/貸）">${colOpts(map.sign,'（沒有，看正負號）')}</select></div>
-          ${map.sign===undefined?`<div class="f"><label class="grow" style="width:auto">支出在檔案裡是</label><div class="seg" id="bkflip"><button type="button" data-v="0" aria-pressed="${!map.flip}">負數</button><button type="button" data-v="1" aria-pressed="${map.flip}">正數</button></div></div>`:''}`}
-          ${tb.kind!=='OFX'?`<div class="f"><label class="grow" style="width:auto">日期格式${map.ambiguous?'<span class="tiny" style="display:block;color:var(--warn)">看不出來，請確認</span>':''}</label><div class="seg" id="bkord"><button type="button" data-v="dmy" aria-pressed="${map.order==='dmy'}">日/月/年</button><button type="button" data-v="mdy" aria-pressed="${map.order==='mdy'}">月/日/年</button></div></div>`:''}
-          <div class="f"><label class="grow" style="width:auto">小數點</label><div class="seg" id="bkdec"><button type="button" data-v="." aria-pressed="${map.dec==='.'}">1,234.50</button><button type="button" data-v="," aria-pressed="${map.dec===','}">1.234,50</button></div></div>
-          ${tb.kind==='CSV'?`<div class="f"><label>文字編碼</label><select id="bkenc" data-title="文字編碼（中文變亂碼時改這裡）"><option value="">自動</option>${ENCODINGS.map(([k,l])=>`<option value="${k}"${enc===k?' selected':''}>${l}</option>`).join('')}</select></div>`:''}
+          ${map.sign===undefined?`<div class="f"><label class="grow" style="width:auto">支出在檔案裡是</label><div class="seg" id="bkflip"><button type="button" data-v="0" aria-pressed="${esc(!map.flip)}">負數</button><button type="button" data-v="1" aria-pressed="${esc(map.flip)}">正數</button></div></div>`:''}`}
+          ${tb.kind!=='OFX'?`<div class="f"><label class="grow" style="width:auto">日期格式${map.ambiguous?'<span class="tiny" style="display:block;color:var(--warn)">看不出來，請確認</span>':''}</label><div class="seg" id="bkord"><button type="button" data-v="dmy" aria-pressed="${esc(map.order==='dmy')}">日/月/年</button><button type="button" data-v="mdy" aria-pressed="${esc(map.order==='mdy')}">月/日/年</button></div></div>`:''}
+          <div class="f"><label class="grow" style="width:auto">小數點</label><div class="seg" id="bkdec"><button type="button" data-v="." aria-pressed="${esc(map.dec==='.')}">1,234.50</button><button type="button" data-v="," aria-pressed="${esc(map.dec===',')}">1.234,50</button></div></div>
+          ${tb.kind==='CSV'?`<div class="f"><label>文字編碼</label><select id="bkenc" data-title="文字編碼（中文變亂碼時改這裡）"><option value="">自動</option>${ENCODINGS.map(([k,l])=>`<option value="${esc(k)}"${enc===k?' selected':''}>${l}</option>`).join('')}</select></div>`:''}
         </div>
         ${tb.kind==='CSV'?'<div class="tiny muted">中文或日文變成亂碼時，換「文字編碼」試試看。</div>':''}`;
       const redo=()=>{build();drawMap();draw()};
@@ -2259,11 +2289,11 @@ async function bankImport(file,jarHint){
     };
     const draw=()=>{
       const n={all:items.length,on:items.filter(x=>x.on).length,check:items.filter(x=>x.unsure||x.flag).length,off:items.filter(x=>!x.on).length};
-      $('#bkf').innerHTML=[['all','全部'],['on','要匯入'],['check','需要確認'],['off','略過']].map(([k,l])=>`<button type="button" data-v="${k}" aria-pressed="${view===k}">${l} ${n[k]}</button>`).join('');
+      $('#bkf').innerHTML=[['all','全部'],['on','要匯入'],['check','需要確認'],['off','略過']].map(([k,l])=>`<button type="button" data-v="${esc(k)}" aria-pressed="${esc(view===k)}">${l} ${n[k]}</button>`).join('');
       const vis=items.map((x,i)=>[x,i]).filter(([x])=>view==='all'||(view==='on'?x.on:view==='off'?!x.on:(x.unsure||x.flag)));
-      $('#bklist').innerHTML=vis.slice(0,400).map(([x,i])=>`<div class="bkrow${x.on?'':' off'}"><button type="button" class="chk${x.on?' on':''}" data-t="${i}" aria-label="${x.on?'不要匯入':'要匯入'}">${x.on?ICON.check:''}</button>
+      $('#bklist').innerHTML=vis.slice(0,400).map(([x,i])=>`<div class="bkrow${x.on?'':' off'}"><button type="button" class="chk${x.on?' on':''}" data-t="${esc(i)}" aria-label="${esc(x.on?'不要匯入':'要匯入')}">${x.on?ICON.check:''}</button>
         <span class="grow"><span class="ell" style="display:block;font-weight:600">${esc(x.desc||'（沒有說明）')}</span><span class="tiny muted">${slash(x.date)}${x.flag?`・<span style="color:var(--warn)">${x.flag}</span>`:x.how?`・${x.how}`:''}</span></span>
-        <span class="bkr"><span class="num${x.amount>0?' pos':''}" style="font-weight:700">${money(x.amount,true)}</span><button type="button" class="btn sm${x.unsure?' warnb':''}" data-c="${i}">${x.sub&&x.sub!=='__move'?catIcon(catOf(x.sub)?.id,true,x.sub):''}${esc(subLabel(x))}</button></span></div>`).join('')+(vis.length>400?`<div class="empty">還有 ${vis.length-400} 筆，先處理上面的，或用上方分類篩選</div>`:'')||`<div class="empty">${ok()?'沒有資料':'先在「檔案格式」指定日期和金額是哪一欄'}</div>`;
+        <span class="bkr"><span class="num${x.amount>0?' pos':''}" style="font-weight:700">${money(x.amount,true)}</span><button type="button" class="btn sm${x.unsure?' warnb':''}" data-c="${esc(i)}">${x.sub&&x.sub!=='__move'?catIcon(catOf(x.sub)?.id,true,x.sub):''}${esc(subLabel(x))}</button></span></div>`).join('')+(vis.length>400?`<div class="empty">還有 ${vis.length-400} 筆，先處理上面的，或用上方分類篩選</div>`:'')||`<div class="empty">${ok()?'沒有資料':'先在「檔案格式」指定日期和金額是哪一欄'}</div>`;
       $('#bkok').textContent=`匯入 ${n.on} 筆`;
       root.querySelectorAll('#bkf [data-v]').forEach(b=>b.onclick=()=>{view=b.dataset.v;draw()});
       root.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{const x=items[+b.dataset.t];x.on=!x.on;draw()});
@@ -2300,7 +2330,7 @@ const LS={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k
 // the newest day anything was written in this ledger (record date or the day it was entered)
 function lastLogged(){const st=[...S.expenses,...S.moves].map(x=>[x.date||'',x.at?iso(new Date(x.at)):''].sort().at(-1)).filter(Boolean).sort();return st.at(-1)||null}
 function homeBanners(){
-  const out=[],ban=(key,icon,text,btn,warn)=>`<div class="banner${warn?' warn':''}" data-ban="${key}"><span class="dot">${icon}</span><span class="grow small">${text}</span>${btn}<button class="xbtn" data-act="banx" data-id="${key}" aria-label="關閉">${ICON.x}</button></div>`;
+  const out=[],ban=(key,icon,text,btn,warn)=>`<div class="banner${warn?' warn':''}" data-ban="${esc(key)}"><span class="dot">${icon}</span><span class="grow small">${text}</span>${btn}<button class="xbtn" data-act="banx" data-id="${esc(key)}" aria-label="關閉">${ICON.x}</button></div>`;
   const off=k=>{const v=LS.get('ban:'+k+':'+LID);return v&&v>=TODAY};
   if(isIOS()&&!isInstalled()&&!off('ios'))
     out.push(ban('ios',ICON.bell,'<b>iPhone 要先「加入主畫面」才收得到通知</b><span class="tiny muted" style="display:block">用 Safari 開的比記本收不到推播</span>','<button class="btn sm" data-act="a2hs">怎麼做</button>'));
@@ -2334,9 +2364,9 @@ function quickRecord(kind,id){
   const srcs=[...S.jars.map(j=>[j.id,j.name]),[NONE,NONE_LABEL]];
   openSheet(isDue?'標成已繳':'記下這筆帳單',`<div class="form">
     <div class="row pad" style="gap:10px">${catIcon(catOf(sub)?.id,false,sub)}<span class="grow"><b>${esc(ex?title(ex):subName(sub))}</b>${asset?`<span class="muted">・${esc(assetShort(asset))}</span>`:''}<span class="tiny muted" style="display:block">${isDue?`截止日 ${slash(ex.due||ex.date)}`:`預估 ${esc(fcShort(forecastFor(bl,nextDue(bl)?.date||TODAY)))}，請改成帳單上的實際金額`}</span></span></div>
-    <div class="fgroup"><div class="amountin"><span>${cur()[1]}</span><input id="qa" type="number" inputmode="decimal" value="${amt?amt.toFixed(dp):''}"></div></div>
-    <div class="fgroup"><div class="f"><label for="qd">付款日</label><input id="qd" type="date" value="${TODAY}"></div>
-      <div class="f col"><label>${isInSub(sub)?'存到哪裡':'從哪裡扣'}</label><div class="seg" id="qsrc">${srcs.map(([k,v])=>`<button type="button" data-src="${k}" aria-pressed="${src===k}">${esc(v)}</button>`).join('')}</div></div></div>
+    <div class="fgroup"><div class="amountin"><span>${cur()[1]}</span><input id="qa" type="number" inputmode="decimal" value="${esc(amt?amt.toFixed(dp):'')}"></div></div>
+    <div class="fgroup"><div class="f"><label for="qd">付款日</label><input id="qd" type="date" value="${esc(TODAY)}"></div>
+      <div class="f col"><label>${isInSub(sub)?'存到哪裡':'從哪裡扣'}</label><div class="seg" id="qsrc">${srcs.map(([k,v])=>`<button type="button" data-src="${esc(k)}" aria-pressed="${esc(src===k)}">${esc(v)}</button>`).join('')}</div></div></div>
     <button class="btn ghost sm" id="qmore" style="align-self:center">要填更多內容（備註、收據…）</button></div>`,root=>{
     const $=q=>root.querySelector(q);
     root.querySelectorAll('#qsrc [data-src]').forEach(b=>b.onclick=()=>{src=b.dataset.src;root.querySelectorAll('#qsrc [data-src]').forEach(x=>x.setAttribute('aria-pressed',x===b))});
@@ -2369,10 +2399,10 @@ function allLedgersSheet(){
       const fm=(n,c,sign)=>{const [,sym,dp]=CUR[c]||CUR.AUD;return (n<0?'−':sign&&n>0?'+':'')+sym+Math.abs(n).toLocaleString('en-US',{minimumFractionDigits:dp,maximumFractionDigits:dp})};
       const one=new Set(rows.map(r=>r.s.cur)).size===1,c0=rows[0]?.s.cur;
       const add=k=>rows.reduce((t,r)=>({inc:t.inc+r.s[k].inc,out:t.out+r.s[k].out}),{inc:0,out:0});
-      const line=(label,v,c)=>`<div class="row between small"><span class="muted">${label}</span><span class="num">收 ${fm(v.inc,c)}・支 ${fm(v.out,c)}・<b class="${v.inc-v.out>=0?'pos':''}">${fm(v.inc-v.out,c,true)}</b></span></div>`;
+      const line=(label,v,c)=>`<div class="row between small"><span class="muted">${label}</span><span class="num">收 ${fm(v.inc,c)}・支 ${fm(v.out,c)}・<b class="${esc(v.inc-v.out>=0?'pos':'')}">${fm(v.inc-v.out,c,true)}</b></span></div>`;
       box.outerHTML=`<div class="stack">
         ${one&&rows.length>1?`<div class="card pad stack" style="gap:6px"><b>合計（${rows.length} 本）</b>${line('本月',add('month'),c0)}${line(yearWord(),add('year'),c0)}<div class="row between small"><span class="muted">存錢罐合計</span><b class="num">${fm(rows.reduce((t,r)=>t+r.s.jars.reduce((a,j)=>a+j.bal,0),0),c0)}</b></div></div>`:''}
-        ${rows.map(({l,s:x})=>`<div class="card pad stack" style="gap:6px"><div class="row between"><b>${esc(l.name)}</b>${l.id!==LID?`<button class="btn sm ghost" data-open="${l.id}">打開 ›</button>`:'<span class="pill acc">目前</span>'}</div>
+        ${rows.map(({l,s:x})=>`<div class="card pad stack" style="gap:6px"><div class="row between"><b>${esc(l.name)}</b>${l.id!==LID?`<button class="btn sm ghost" data-open="${esc(l.id)}">打開 ›</button>`:'<span class="pill acc">目前</span>'}</div>
           ${line('本月',x.month,x.cur)}${line(x.fyName,x.year,x.cur)}
           ${x.jars.map(j=>`<div class="row between small"><span>${ICON.jar.replace('<svg','<svg style="width:12px;height:12px;vertical-align:-1px;margin-right:4px"')}${esc(j.name)}</span><span class="num ${j.bal<0?'negc':''}">${fm(j.bal,x.cur)}</span></div>`).join('')}
           ${x.due?`<div class="tiny" style="color:var(--warn)">${x.due} 筆待繳</div>`:''}</div>`).join('')}
@@ -2393,7 +2423,7 @@ function onboarding(){
   let i=0;
   openSheet('歡迎使用比記本','<div class="onb" id="onb"></div>',root=>{
     const draw=()=>{const [t,ic,body]=cards[i];root.querySelector('#onb').innerHTML=`<div class="onbcard"><span class="dot big">${ic}</span><h3>${t}</h3><p>${body}</p></div>
-      <div class="dots">${cards.map((_,k)=>`<i class="${k===i?'on':''}"></i>`).join('')}</div>
+      <div class="dots">${cards.map((_,k)=>`<i class="${esc(k===i?'on':'')}"></i>`).join('')}</div>
       <div class="row" style="gap:8px">${i?'<button class="btn ghost" id="onbp">上一步</button>':''}<button class="btn primary grow" id="onbn">${i<cards.length-1?'下一步':'開始使用'}</button></div>
       ${ios&&i===2?'<button class="btn sm ghost" id="onba" style="align-self:center">看加入主畫面的步驟</button>':''}`;
       root.querySelector('#onbn').onclick=()=>{if(i<cards.length-1){i++;draw()}else closeSheet()};
@@ -2417,8 +2447,8 @@ function lockCard(){
   if(!lockOn())return `<div class="card"><div class="srow"><span class="grow"><b>App 鎖</b><span class="tiny muted" style="display:block">打開比記本時要輸入密碼或畫圖形${BIO_OK?'，也可以用 Face ID／Touch ID':''}，只在這台裝置</span></span><button class="btn sm primary" data-act="lockset">設定</button></div></div>`;
   return `<div class="card"><div class="srow"><span class="grow"><b>App 鎖</b><span class="tiny muted" style="display:block">已開啟，只在這台裝置</span></span><button class="btn sm ghost" data-act="locknow">現在上鎖</button></div>
     <div class="srow"><span class="grow">解鎖方式<span class="tiny muted" style="display:block">${c.kind==='pattern'?'圖形':(c.len||4)+' 位數密碼'}</span></span><button class="btn sm ghost" data-act="lockset">改成密碼／圖形</button></div>
-    <div class="srow"><span class="grow">離開多久後上鎖</span><select id="lkafter" style="width:auto">${LOCK_AFTER.map(([v,l])=>`<option value="${v}"${(c.after??1)===v?' selected':''}>${l}</option>`).join('')}</select></div>
-    ${BIO_OK?`<div class="srow"><span class="grow">Face ID／Touch ID</span><div class="seg" id="lkbio"><button type="button" data-v="0" aria-pressed="${!c.bio}">關</button><button type="button" data-v="1" aria-pressed="${!!c.bio}">開</button></div></div>`:''}
+    <div class="srow"><span class="grow">離開多久後上鎖</span><select id="lkafter" style="width:auto">${LOCK_AFTER.map(([v,l])=>`<option value="${esc(v)}"${(c.after??1)===v?' selected':''}>${l}</option>`).join('')}</select></div>
+    ${BIO_OK?`<div class="srow"><span class="grow">Face ID／Touch ID</span><div class="seg" id="lkbio"><button type="button" data-v="0" aria-pressed="${esc(!c.bio)}">關</button><button type="button" data-v="1" aria-pressed="${esc(!!c.bio)}">開</button></div></div>`:''}
     <div class="srow"><span class="grow"></span><button class="btn sm danger" data-act="lockoff">關閉 App 鎖</button></div></div>`;
 }
 function bindLock(){
@@ -2465,11 +2495,11 @@ function pushCard(){
   else state=onHere?`<div class="row between"><span class="small" style="color:var(--accent);font-weight:600">這台裝置已開啟 ✓</span><span class="inline"><button class="btn sm ghost" data-act="pushtest">測試</button><button class="btn sm ghost" data-act="pushoff">關閉</button></span></div>`
     :`<button class="btn primary" data-act="pushon">在這台裝置開啟通知</button>`;
   const P={hour:9,types:{bills:true,jars:true},ledgers:{},...PUSH},types=P.types||{};
-  const onoff=(k,on)=>`<div class="seg" style="margin-left:auto"><button type="button" data-pt="${k}" data-v="1" aria-pressed="${on}">提醒</button><button type="button" data-pt="${k}" data-v="0" aria-pressed="${!on}">不要</button></div>`;
+  const onoff=(k,on)=>`<div class="seg" style="margin-left:auto"><button type="button" data-pt="${esc(k)}" data-v="1" aria-pressed="${esc(on)}">提醒</button><button type="button" data-pt="${esc(k)}" data-v="0" aria-pressed="${esc(!on)}">不要</button></div>`;
   const logN=+types.log||0;
   const has=devices||onHere;
   const opts=`${has?`<div class="fgroup">
-      <div class="f"><label for="phour">每天幾點提醒</label><select id="phour" data-title="每天幾點提醒">${[...Array(24)].map((_,h)=>`<option value="${h}"${+P.hour===h?' selected':''}>${pad(h)}:00</option>`).join('')}</select></div></div>`:''}
+      <div class="f"><label for="phour">每天幾點提醒</label><select id="phour" data-title="每天幾點提醒">${[...Array(24)].map((_,h)=>`<option value="${esc(h)}"${+P.hour===h?' selected':''}>${pad(h)}:00</option>`).join('')}</select></div></div>`:''}
     <div class="label" style="margin-top:4px">要提醒什麼</div>
     <div class="fgroup">
       <div class="f"><label class="grow" style="width:auto">固定帳單快到期<span class="tiny muted" style="display:block">依每筆帳單的「提前幾天提醒」</span></label>${onoff('bills',types.bills!==false)}</div>
@@ -2477,8 +2507,8 @@ function pushCard(){
       <div class="f"><label class="grow" style="width:auto">存錢罐餘額不足<span class="tiny muted" style="display:block">低於每個罐子設定的提醒金額</span></label>${onoff('jars',types.jars!==false)}</div>
       <div class="f"><label class="grow" style="width:auto">預算快用完<span class="tiny muted" style="display:block">今年預算用到 90% 和超出時各提醒一次</span></label>${onoff('budget',types.budget!==false)}</div>
       <div class="f"><label class="grow" style="width:auto">每月備份提醒<span class="tiny muted" style="display:block">每月 1 號，超過 25 天沒備份時</span></label>${onoff('backup',types.backup!==false)}</div>
-      <div class="f col"><label>記帳提醒<span class="tiny muted" style="display:block;font-weight:400">太久沒有新紀錄就提醒你記帳</span></label><div class="seg">${[[0,'不要'],[3,'3 天'],[7,'7 天'],[14,'14 天'],[30,'30 天']].map(([n,l])=>`<button type="button" data-plog="${n}" aria-pressed="${logN===n}">${l}</button>`).join('')}</div></div></div>
-    ${LEDGERS.length>1?`<div class="label" style="margin-top:4px">要提醒哪些帳本</div><div class="fgroup">${LEDGERS.map(l=>`<div class="f"><label class="ell" style="width:auto;flex:1">${esc(l.name)}</label><div class="seg"><button type="button" data-pl="${l.id}" data-v="1" aria-pressed="${P.ledgers?.[l.id]!==false}">包含</button><button type="button" data-pl="${l.id}" data-v="0" aria-pressed="${P.ledgers?.[l.id]===false}">不要</button></div></div>`).join('')}</div>`:''}
+      <div class="f col"><label>記帳提醒<span class="tiny muted" style="display:block;font-weight:400">太久沒有新紀錄就提醒你記帳</span></label><div class="seg">${[[0,'不要'],[3,'3 天'],[7,'7 天'],[14,'14 天'],[30,'30 天']].map(([n,l])=>`<button type="button" data-plog="${esc(n)}" aria-pressed="${esc(logN===n)}">${l}</button>`).join('')}</div></div></div>
+    ${LEDGERS.length>1?`<div class="label" style="margin-top:4px">要提醒哪些帳本</div><div class="fgroup">${LEDGERS.map(l=>`<div class="f"><label class="ell" style="width:auto;flex:1">${esc(l.name)}</label><div class="seg"><button type="button" data-pl="${esc(l.id)}" data-v="1" aria-pressed="${esc(P.ledgers?.[l.id]!==false)}">包含</button><button type="button" data-pl="${esc(l.id)}" data-v="0" aria-pressed="${esc(P.ledgers?.[l.id]===false)}">不要</button></div></div>`).join('')}</div>`:''}
     <div class="hint">${has?`每天在這個時間（${esc(Intl.DateTimeFormat().resolvedOptions().timeZone||'')}）檢查一次，有需要提醒的事，每本帳本送一則通知。通知最多可能晚 15 分鐘左右。`:'還沒開啟推播的話，記帳提醒只會在打開 App 時顯示在首頁。'}${logN?`記帳提醒：超過 ${logN} 天沒有新紀錄時提醒，之後每 ${logN} 天再提醒一次。`:''}${devices>1?`目前有 ${devices} 台裝置會收到。`:''}</div>`;
   return `<div class="card pad stack" style="gap:10px"><b>推播通知</b>${state}${opts}</div>`;
 }
@@ -2531,7 +2561,7 @@ function showGate(html){gate.hidden=false;shell.hidden=true;closeSheet();gate.in
 function showLogin(err){
   const keep=gate.querySelector('#lem')?.value||'';
   showGate(`${GLOGO}<h1>Biledger <span style="font-weight:500;color:var(--muted)">比記本</span></h1><div class="small muted">記帳、管理資產和存錢罐，還會提醒你繳費。資料存在雲端，手機、平板、電腦都能用。</div>
-    ${err?`<div class="${err.ok?'proto':'err'}">${esc(err.ok?err.ok:err)}</div>`:''}
+    ${err?`<div class="${esc(err.ok?'proto':'err')}">${esc(err.ok?err.ok:err)}</div>`:''}
     <button class="btn ghost" data-login="google">${GICON.google}用 Google 登入</button>
     <button class="btn ghost" data-login="github">${GICON.github}用 GitHub 登入</button>
     <div class="row tiny faint" style="gap:10px"><span class="grow" style="border-top:1px solid var(--line)"></span>或用 Email<span class="grow" style="border-top:1px solid var(--line)"></span></div>
@@ -2554,7 +2584,7 @@ const WST={kind:'personal',region:guessRegion()};
 function showWelcome(){
   const unverified=USER?.email&&!USER.emailVerified;
   showGate(`${GLOGO}<h1>歡迎</h1>
-    ${INVITES.length?`<div class="small muted">有人分享帳本給你：</div>${INVITES.map(l=>{const r=l.invites?.[B.emailKey(USER.email)];return `<button class="btn primary" data-accept="${l.id}" data-role="${r}">加入「${esc(l.name)}」（${ROLE_LABEL[r]}）</button>`}).join('')}<div class="tiny faint">或是建立你自己的帳本：</div>`
+    ${INVITES.length?`<div class="small muted">有人分享帳本給你：</div>${INVITES.map(l=>{const r=l.invites?.[B.emailKey(USER.email)];return `<button class="btn primary" data-accept="${esc(l.id)}" data-role="${esc(r)}">加入「${esc(l.name)}」（${ROLE_LABEL[r]}）</button>`}).join('')}<div class="tiny faint">或是建立你自己的帳本：</div>`
       :`<div class="small muted">先建立第一本帳本。可以匯入之前匯出的 Excel，或從空白開始。${unverified?'如果有人用 Email 分享帳本給你，要先驗證 Email 才看得到。':''}</div>`}
     <input class="search" id="gname" type="text" value="我的帳本" aria-label="帳本名稱">
     <div class="stack tplbox" id="gtpl">${tplPickerHTML(WST)}</div>
@@ -2593,7 +2623,7 @@ let unsub=null, booted=false, renderT, got={}, migrating=false;
 function tryMigrate(){
   if(migrating||!canEdit()||!got.cfg||!got.exp||!got.mov||S.v>=3)return;
   migrating=true;const {cfg,expenses}=migrateV2(S);
-  B.replaceAll(clean(cfg),clean(expenses),clean(S.moves)).then(()=>toast('已更新成新版的類別和付款方式')).catch(fail).finally(()=>{migrating=false});
+  B.replaceAll(clean(cfg),clean(expenses),clean(S.moves),{trash:clean(S.trash||[]),movesTrash:clean(S.movesTrash||[]),comments:clean(S.comments||[])}).then(()=>toast('已更新成新版的類別和付款方式')).catch(fail).finally(()=>{migrating=false});
 }
 // re-draw after cloud updates, but never while a field on the page is being edited
 function scheduleRender(){clearTimeout(renderT);renderT=setTimeout(()=>{if(!booted)return;const a=document.activeElement;
